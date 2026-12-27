@@ -1,3 +1,7 @@
+// Un premier processus surveille le serveur, pour le relancer depuis la console
+if (!process.env.BBL_SUPERVISE) return require('./superviseur.js').demarrer(__filename);
+process.on('disconnect', () => process.exit());
+
 var express = require('express');
 var app = express();
 var https = require('http');
@@ -15,6 +19,8 @@ const crypto = require('crypto');
 const auth = require('./auth.js');
 const limiter = require('./limiter.js');
 const setupConsole = require('./console.js');
+const bannis = require('./bannis.js');
+const { setupMonstres } = require('./monstres.js');
 var request = require('request');
 const jwt = require('jsonwebtoken');
 let conf = {};
@@ -26,7 +32,6 @@ conf.data.naval = {};
 conf.data.external = {};
 const sqlite3 = require('sqlite3').verbose();
 const sqlite = require('better-sqlite3');
-conf.data.ip = [];
 conf.data.name = "154.49.216.178";
 
 // Ouvre la base de données SQLite
@@ -110,7 +115,7 @@ process.on('uncaughtException', function(exception) {
     console.log(exception);
 });
 
-var port = 80;
+var port = 1234;
 
 //si vous voulez activer le https
 
@@ -152,6 +157,10 @@ if (config.trustProxy == "true") app.set('trust proxy', 1);
 
 // Les anciens numeros de session etaient devinables : ils ne sont plus acceptes
 dbbbl.prepare("UPDATE users SET session = NULL WHERE length(session) < 32").run();
+
+// adresses interdites depuis la console
+bannis.charger(dbbbl);
+app.use((req, res, next) => bannis.estBanni(req.ip) ? res.status(403).send('Ton adresse IP est bannie.') : next());
 
 app.use(session({
     secret: auth.secrets.sessionKey,
@@ -342,6 +351,23 @@ app.get('/saver', (req, res) => {
 });
 
 // anciennes adresses du site, ouvertes par les boutons du jeu
+// Profil public, ouvert depuis la console
+app.get('/site/membres.php', (req, res) => {
+    const user = dbbbl.prepare(`SELECT pseudo, xp, skinid, skincolors, (SELECT name FROM skins WHERE id = users.skinid) AS skin
+        FROM users WHERE ID = ?`).get(Number(req.query.p) || 0);
+    if (!user) return res.status(404).send('Ce joueur n\'existe pas.');
+    const viewer = skinViewer(user.skinid, exportColor(JSON.parse(user.skincolors)));
+    const rows = [
+        ['Pseudo', escapeHtml(user.pseudo)],
+        ['Expérience', Number(user.xp).toLocaleString('fr-FR') + ' XP'],
+        ['Skin porté', escapeHtml(user.skin || 'n°' + user.skinid)]
+    ];
+    res.send(fs.readFileSync("site-web/membre.html", 'utf8')
+        .replace("{{titre}}", () => escapeHtml(user.pseudo))
+        .replace("{{skinviewer}}", () => viewer)
+        .replace("{{profil}}", () => '<table class="account">' + rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('') + '</table>'));
+});
+
 app.get('/site/:page', (req, res) => {
     const page = req.params.page;
     if (page == 'inscription.php') return res.redirect('/inscription');
@@ -855,7 +881,13 @@ app.get('/scripts/profil/setSkinData.php', (req, res) => {
 
 
 // scripts de la console de moderation (/console)
-conf.console = setupConsole(app, dbbbl, conf, [origine, legende, fury]);
+conf.console = setupConsole(app, dbbbl, conf, [origine, legende, fury], ServerBBL.suivi);
+
+// mini-monstres : boutique et elevage
+conf.monstres = setupMonstres(app, dbbbl, conf.console.clients);
+
+// flux de la web radio (webRadio dans config.json)
+app.get('/radio', (req, res) => config.webRadio ? res.redirect(config.webRadio) : res.status(404).send('Aucune web radio.'));
 
 // trafic du jeu, du navigateur vers les univers
 setupRelay(http, [12301, 12302, 12303], config.trustProxy == "true");

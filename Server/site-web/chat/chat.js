@@ -10811,7 +10811,7 @@ if(!s0){break b242;}
 this.stopStream();
 break b242;}
 this.sendWRToServer(true);
-this.stream=$.n(D.flash$media$Sound,$.n(D.flash$net$URLRequest,("http://listen.radionomy.com/extradance?&lang=auto&codec=mp3&volume=100&introurl=&tracking=true&autoplay=true&jsevents=false&cache="+new Date().getTime())));
+this.stream=$.n(D.flash$media$Sound,$.n(D.flash$net$URLRequest,("/radio?cache="+new Date().getTime())));
 this.stream.addEventListener(D.flash$events$IOErrorEvent.IO_ERROR,$.m(this,"nextRetry"));
 this.stream.addEventListener(D.flash$events$Event.COMPLETE,$.m(this,"nextRetry"));
 this.streamChannel=this.stream.play();

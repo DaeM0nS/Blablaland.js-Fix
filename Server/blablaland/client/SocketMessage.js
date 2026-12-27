@@ -19,8 +19,7 @@ class SocketMessage extends Binary {
 
         }
     }
-    readMessage(param1, param2=null) {
-        if (typeof param1 == "string") return eval(param1);
+    readMessage(param1) {
         for (var loc2 = 0; loc2 < param1.length; loc2++) {
             if (param1[loc2] == 1) {
                 loc2++;

@@ -8,6 +8,7 @@ const net = require('net');
 const { WebSocketServer, createWebSocketStream } = require('ws');
 const position = require('./position.js');
 const adresses = require('./adresses.js');
+const bannis = require('./bannis.js');
 
 /**
  * @param httpServer serveur http (ou https) qui recoit les WebSocket
@@ -30,6 +31,10 @@ function setupRelay(httpServer, ports, trustProxy) {
         }
         const forwarded = trustProxy && req.headers['x-forwarded-for'];
         const ip = forwarded ? forwarded.split(',').pop().trim() : req.socket.remoteAddress;
+        if (bannis.estBanni(ip)) {
+            socket.destroy();
+            return;
+        }
         wss.handleUpgrade(req, socket, head, (client) => relay(client, port, match[2], ip));
     });
 }

@@ -4,5 +4,6 @@
     "showPacketsType":"false",
     "allowEditSkinId": "true",
     "allowEditSkinColor": "true",
-    "ip": "localhost"
+    "ip": "localhost",
+    "webRadio": "https://icecast.radiofrance.fr/mouv-hifi.aac"
 }

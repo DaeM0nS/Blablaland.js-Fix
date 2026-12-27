@@ -132,7 +132,8 @@ $.err = (e) => e;
 
 // ---- Proprietes dont le nom est calcule
 
-$.g = (o, k) => (o.$g ? o.$g(k) : o[k]);
+// this["F" + n] : une methode lue ainsi reste liee a son objet, comme avec $.m
+$.g = (o, k) => { if (o.$g) return o.$g(k); const v = o[k]; return typeof v === 'function' ? $.m(o, k) : v; };
 $.p = (o, k, v) => { if (o.$p) o.$p(k, v); else o[k] = v; };
 $.c = (o, k, ...a) => (o.$g ? o.$g(k) : o[k]).apply(o, a);
 $.del = (o, k) => (o.$del ? o.$del(k) : delete o[k]);

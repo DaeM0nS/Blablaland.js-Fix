@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const auth = require('./auth.js');
 const limiter = require('./limiter.js');
 const adresses = require('./adresses.js');
+const { REDEMARRER } = require('./superviseur.js');
 
 const CONSOLE_GRADE = 200; // grade minimum pour entrer dans la console
 const LOG_DAYS = 90; // duree de conservation des connexions
@@ -22,6 +23,8 @@ const DROITS = {
     DROITSTELEPORTS: 200, DROITSVINSULTRON: 200, LVLNAMECHANGE: 800, SECRETALLOW: 900, IPLOGDB: 800,
     KICKCONSOLE: 800, UPDATEPSEUDO: 500, MASSBAN: 800, VIEWIP: 800
 };
+// Autres reglages. Web radio : jours (un bit par jour, a partir du lundi), debut et fin en minutes
+const REGLAGES = { MAX_CON: 1000, RADIO_JOURS: 127, RADIO_DEBUT: 0, RADIO_FIN: 1440 };
 
 const now = () => Math.floor(Date.now() / 1000);
 const text = (value, max = 1000) => typeof value == 'string' ? value.slice(0, max) : '';
@@ -42,9 +45,10 @@ function liste(rows) {
  * @param db base de donnees (better-sqlite3)
  * @param conf configuration partagee avec les univers
  * @param univers les serveurs de jeu
+ * @param suivi suivi de joueurs, a prevenir des changements de grade
  * @returns ce dont les univers ont besoin (droits, casier, connexions)
  */
-function setupConsole(app, db, conf, univers) {
+function setupConsole(app, db, conf, univers, suivi) {
     db.exec(`
         CREATE TABLE IF NOT EXISTS console_casier (id INTEGER PRIMARY KEY, uid INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, duree INTEGER NOT NULL, auteur TEXT NOT NULL, date INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS console_casier_uid ON console_casier (uid, date);
@@ -66,7 +70,7 @@ function setupConsole(app, db, conf, univers) {
     purge();
     setInterval(purge, 86400 * 1000).unref();
 
-    const reglages = { ...DROITS, MAX_CON: 1000 };
+    const reglages = { ...DROITS, ...REGLAGES };
     for (const { cle, valeur } of db.prepare('SELECT * FROM console_reglages').all()) if (cle in reglages) reglages[cle] = valeur;
     function regler(cle, valeur) {
         db.prepare('INSERT OR REPLACE INTO console_reglages VALUES (?, ?)').run(cle, valeur);
@@ -78,8 +82,9 @@ function setupConsole(app, db, conf, univers) {
     const getSession = (session) => typeof session == 'string' && session.length >= 32
         && db.prepare('SELECT * FROM users WHERE session = ? AND grade >= ?').get(session, CONSOLE_GRADE);
 
-    // Joueurs en jeu avec ce compte, tous univers confondus
-    const enLigne = (uid) => univers.flatMap((serveur) => Object.values(serveur.userList)).filter((client) => client.uid == uid);
+    // Joueurs et consoles de tous les univers
+    const clients = () => univers.flatMap((serveur) => Object.values(serveur.userList));
+    const enLigne = (uid) => clients().filter((client) => client.uid == uid);
 
     function addCasier(uid, type, data, auteur, duree = 0) {
         db.prepare('INSERT INTO console_casier (uid, type, data, duree, auteur, date) VALUES (?, ?, ?, ?, ?, ?)').run(uid, type, text(data), duree, auteur, now());
@@ -192,6 +197,7 @@ function setupConsole(app, db, conf, univers) {
         addCasier(user.ID, 'INFO', `Grade changé : ${user.grade} -> ${grade}`, moi.pseudo);
         for (const client of enLigne(user.ID)) {
             client.grade = grade;
+            if (!client.isConsole) suivi.grade(client);
             if (client.isConsole && grade < CONSOLE_GRADE) client.sendError('Ton grade ne permet plus d\'utiliser la console.');
         }
         return { RESULT: 1 };
@@ -394,7 +400,66 @@ ${casier.map((row) => `<tr class="${html(row.type)}"><td>${new Date(row.date * 1
         res.send(variables(moi && autorise(moi.grade, 'ADVACCESS') && req.query.action == 1 ? { RES: 1, NB: 0 } : { RES: 0 }));
     });
 
+    // --- Web radio ---
+
+    const radio = {
+        lire: () => [reglages.RADIO_JOURS, reglages.RADIO_DEBUT, reglages.RADIO_FIN],
+        regler(jours, debut, fin) {
+            regler('RADIO_JOURS', int(jours, 0, 127));
+            regler('RADIO_DEBUT', int(debut, 0, 1440));
+            regler('RADIO_FIN', int(fin, 0, 1440));
+            radio.verifier();
+        },
+        // a l'heure du chat, qui est l'heure universelle
+        ouverte() {
+            const date = new Date();
+            const minute = date.getUTCHours() * 60 + date.getUTCMinutes();
+            return !!(reglages.RADIO_JOURS >> ((date.getUTCDay() + 6) % 7) & 1) && minute >= reglages.RADIO_DEBUT && minute < reglages.RADIO_FIN;
+        },
+        // previent les joueurs quand la radio ouvre ou ferme
+        verifier() {
+            if (radio.ouverte() == etatRadio) return;
+            etatRadio = !etatRadio;
+            for (const client of clients()) client.sendRadio();
+        }
+    };
+    let etatRadio = radio.ouverte();
+    setInterval(radio.verifier, 15 * 1000).unref();
+
+    // --- Etat et arret du serveur ---
+
+    // Ecrit l'etat du serveur dans logs/ et renvoie le nom du fichier
+    function ecrireEtat(auteur, stats) {
+        const date = new Date();
+        const memoire = process.memoryUsage();
+        const noms = ['connexions', 'deconnexions', 'connexions TCP', 'octets envoyes', 'octets recus', 'messages envoyes', 'messages recus', 'passages dans l\'Insultron', 'recherches par PID', 'recherches par UID', 'entrees sur une carte', 'recherches par pseudo'];
+        const lignes = [
+            `Etat du serveur le ${date.toLocaleString('fr-FR')}, demande par ${auteur}`,
+            `En marche depuis ${Math.floor(process.uptime() / 60)} minutes, memoire ${Math.round(memoire.rss / 1048576)} Mo`,
+            '', 'Depuis le demarrage :', ...noms.map((nom, i) => `  ${nom} : ${stats[i]}`)
+        ];
+        univers.forEach((serveur, i) => {
+            const presents = Object.values(serveur.userList);
+            lignes.push('', `Univers ${i + 1} : ${presents.length} connecte(s)`);
+            for (const client of presents) lignes.push(`  ${client.pseudo} (compte ${client.uid || 'touriste'}, grade ${client.grade}) ${client.isConsole ? 'console' : 'carte ' + client.mapId}`);
+        });
+        fs.mkdirSync('logs', { recursive: true });
+        const fichier = `logs/etat-${date.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.txt`;
+        fs.writeFileSync(fichier, lignes.join('\n') + '\n');
+        return fichier;
+    }
+
+    // Deconnecte tout le monde (ce qui enregistre les positions), puis arrete ou redemarre le serveur
+    function arreter(motif, redemarre) {
+        for (const client of clients()) client.sendError(motif || 'Le serveur est arrêté.');
+        setTimeout(() => process.exit(redemarre ? REDEMARRER : 0), 1000);
+    }
+
     return {
+        clients,
+        radio,
+        ecrireEtat,
+        arreter,
         autorise,
         sanction,
         addCasier,

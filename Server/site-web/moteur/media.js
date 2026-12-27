@@ -39,7 +39,7 @@ class SoundChannel extends $.EventDispatcher {
     stop() {
         if (this.$done) return; this.$end = this.position; this.$done = true; active.delete(this);
         if (this.$node) { this.$node.onended = null; try { this.$node.stop(); } catch (e) { /* pas encore commence */ } this.$node.disconnect(); }
-        if (this.$el) { this.$el.onended = null; this.$el.pause(); }
+        if (this.$el) { this.$el.onended = this.$el.onerror = null; this.$el.pause(); this.$el.removeAttribute('src'); this.$el.load(); }
         if (this.$gain) { this.$gain.disconnect(); this.$pan.disconnect(); }
     }
     $finish() { if (this.$done) return; this.stop(); this.$emit('soundComplete'); }
@@ -52,6 +52,7 @@ function play(url, long, from, loops, t, seconds) {
         const el = ch.$el = new Audio(url); el.volume = Math.max(0, Math.min(1, ch.$t.volume * mix.volume || 0)); let left = loops; active.add(ch);
         if (from) el.currentTime = from / 1000;
         el.onended = () => { if (--left > 0) { el.currentTime = from / 1000; el.play().catch(() => {}); } else ch.$finish(); };
+        el.onerror = () => ch.$finish();
         const go = () => el.play().catch((e) => { if (e.name === 'NotAllowedError' && !ch.$done) window.addEventListener('pointerdown', () => { if (!ch.$done) go(); }, { once: true, capture: true }); });
         go();
         return ch;
@@ -76,13 +77,14 @@ class Sound extends $.EventDispatcher {
     get length() { return this.$s * 1000; }
     load(req) {
         this.$url = $.resolve(req.url);
-        const a = new Audio(); a.preload = 'metadata';
-        a.onloadedmetadata = () => { this.$s = isFinite(a.duration) ? a.duration : 0; this.$emit('open'); this.bytesLoaded = this.bytesTotal = 1; this.$emit('complete'); };
+        const a = this.$a = new Audio(); a.preload = 'metadata';
+        a.onloadedmetadata = () => { this.$emit('open'); if (a.duration === Infinity) return this.close(); // flux sans fin : la web radio
+            this.$s = isFinite(a.duration) ? a.duration : 0; this.bytesLoaded = this.bytesTotal = 1; this.$emit('complete'); };
         a.onerror = () => { this.$bad = true; this.dispatchEvent($.n(root.flash$events$IOErrorEvent, 'ioError', false, false, 'Error #2032')); };
         a.src = this.$url;
     }
     play(from = 0, loops = 0, t = null) { if (!this.$url) return null; return play(this.$url, !this.$emb || this.$s >= 20, +from || 0, Math.max(1, loops | 0), t, this.$emb ? this.$s : 0); }
-    close() {}
+    close() { if (this.$a) { this.$a.onerror = null; this.$a.removeAttribute('src'); this.$a.load(); this.$a = null; } }
     extract() { return 0; }
 }
 $.def('flash.media.Sound', Sound);

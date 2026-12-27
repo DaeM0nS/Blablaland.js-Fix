@@ -115,6 +115,8 @@ Il se trouve dans le dossier Server, voici le fonctionnement:
 ```
 À noter que pour désactiver une règle, vous avez juste à remplacer "true" par "false".
 
+Si le site est derrière un reverse proxy (nginx...), ajoutez `"trustProxy": "true"` : le serveur lira l'adresse des joueurs dans `X-Forwarded-For` pour limiter les essais de connexion. Ne l'activez pas sans proxy, sinon la limite serait contournable.
+
 ## Client
 
 Le client est le même que celui de blablaland.fun.  

@@ -11,7 +11,9 @@ var zlib = require('zlib');
 var ServerBBL = require('./blablaland/blablaland.js');
 const setupRuffle = require('./ruffle.js');
 const ipfilter = require('express-ipfilter').IpFilter
+const crypto = require('crypto');
 const auth = require('./auth.js');
+const limiter = require('./limiter.js');
 var request = require('request');
 const jwt = require('jsonwebtoken');
 let conf = {};
@@ -144,6 +146,12 @@ console.log('-> Server \t OK!');
 // Clé secrète pour la signature du token (secrets.json)
 const secretKey = auth.secrets.jwtKey;
 
+// Derriere un reverse proxy, lit l'adresse du joueur dans X-Forwarded-For (sinon la limite d'essais serait commune a tous)
+if (config.trustProxy == "true") app.set('trust proxy', 1);
+
+// Les anciens numeros de session etaient devinables : ils ne sont plus acceptes
+dbbbl.prepare("UPDATE users SET session = NULL WHERE length(session) < 32").run();
+
 app.use(session({
     secret: auth.secrets.sessionKey,
     name: "blablaland.js",
@@ -191,6 +199,7 @@ app.get('/', (req, res) => {
 
     function setDefaultValues() {
         if (req.query.erreur == 'connexion') form += '<span class="login_error">Identifiants incorrects</span>';
+        if (req.query.erreur == 'essais') form += '<span class="login_error">Trop d\'essais, attendez 15 min</span>';
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
         file = file.replace("{{skinviewer}}", skinViewer());
@@ -228,6 +237,7 @@ app.post('/scripts//chat/getBBL.php', (req, res) => {
 app.post('/connexion', (req, res) => {
     const { con_pseudo, con_password } = req.body;
     if (typeof con_pseudo == 'string' && typeof con_password == 'string') {
+    if (!limiter.tryLogin(req.ip, con_pseudo)) return res.redirect('/?erreur=essais');
     // Vérifiez les informations d'identification dans la base de données
     querysync('SELECT * FROM users WHERE login = ?', [con_pseudo], async (err, rows) => {
         // plusieurs comptes ont pu etre crees avec le meme pseudo : on garde celui du mot de passe
@@ -235,13 +245,14 @@ app.post('/connexion', (req, res) => {
         for (const row of rows || []) {
             if (user.length == 0 && await auth.checkPassword(con_password, row.password)) user.push(row);
         }
-		let newsession = Math.floor(Math.random() * 9999999) + 1000000;
+		let newsession = crypto.randomBytes(16).toString('hex');
         if (err) {
             console.error(err.message);
             res.status(500).send('Erreur serveur');
         } else if (user.length == 0) {
             res.redirect('/?erreur=connexion');
         } else {
+            limiter.loginSucceeded(req.ip, con_pseudo);
             // Créez un nouvel objet utilisateur sans le mot de passe
             const userWithoutPassword = {
                 ID: user[0].ID,

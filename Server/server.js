@@ -11,8 +11,7 @@ var zlib = require('zlib');
 var ServerBBL = require('./blablaland/blablaland.js');
 const setupRuffle = require('./ruffle.js');
 const ipfilter = require('express-ipfilter').IpFilter
-var CryptoJS = require("crypto-js");
-var SHA512 = require("crypto-js/sha512");
+const auth = require('./auth.js');
 var request = require('request');
 const jwt = require('jsonwebtoken');
 let conf = {};
@@ -142,13 +141,11 @@ legende.database = querybbl;
 fury.database = querybbl;
 console.log('-> Server \t OK!');
 
-// Clé secrète pour la signature du token
-const secretKey = '%N9-m]H,c89:Tx*3tAdUrw{4~H65;dgUytU)+74G7V?U8=BCvY42h!emn43@4_8J%4.Mi5Phqh$4bE}#Y/k9FwYAWn[B77Sw99^('; //CHANGEZ MOI
-// clé secrète pour les mots de passes
-var private_key = "ZUzvEg,fhV(3a6JBe/66_22?2fAR%9.zp~]3A99dp~#;Mk[{j2H$@8-iLXLz56E3S3q9:=L*H+}89!9)p3QiiGQa3z4DZ4qUaGr^"; // CHANGEZ MOI
+// Clé secrète pour la signature du token (secrets.json)
+const secretKey = auth.secrets.jwtKey;
 
 app.use(session({
-    secret: "6,C9CWS=gVD7-43aP7Zp7HT2X4U!exiqca8(TgTf%28e@/A7}6B+c$x4CEU2d4[8Rh;mw5{FBE3c.7*2~bh:8_#^x?])YKt9a#h6",
+    secret: auth.secrets.sessionKey,
     name: "blablaland.js",
     proxy: true,
     resave: true,
@@ -228,16 +225,21 @@ app.post('/scripts//chat/getBBL.php', (req, res) => {
 
 // on passe sur la partie du site web
 
-app.get('/connexion', (req, res) => {
-    if (req.query.validform == 'OK') {
-	let encryptpass = CryptoJS.enc.Hex.stringify(SHA512(private_key + req.query.con_password));
+app.post('/connexion', (req, res) => {
+    const { con_pseudo, con_password } = req.body;
+    if (typeof con_pseudo == 'string' && typeof con_password == 'string') {
     // Vérifiez les informations d'identification dans la base de données
-    querysync('SELECT * FROM users WHERE login = ? AND password = ?', [req.query.con_pseudo, encryptpass], (err, user) => {
+    querysync('SELECT * FROM users WHERE login = ?', [con_pseudo], async (err, rows) => {
+        // plusieurs comptes ont pu etre crees avec le meme pseudo : on garde celui du mot de passe
+        const user = [];
+        for (const row of rows || []) {
+            if (user.length == 0 && await auth.checkPassword(con_password, row.password)) user.push(row);
+        }
 		let newsession = Math.floor(Math.random() * 9999999) + 1000000;
         if (err) {
             console.error(err.message);
             res.status(500).send('Erreur serveur');
-        } else if (!user || user.length == 0) {
+        } else if (user.length == 0) {
             res.redirect('/?erreur=connexion');
         } else {
             // Créez un nouvel objet utilisateur sans le mot de passe
@@ -263,6 +265,14 @@ app.get('/connexion', (req, res) => {
             // Stockez le token dans un cookie sécurisé
             res.cookie('user', token, { maxAge: 900000, httpOnly: true, secure: false });
 			
+			if (auth.isLegacy(user[0].password)) {
+				querysync('UPDATE users SET password = ? WHERE ID = ?', [await auth.hashPassword(con_password), user[0].ID], (err) => {
+					if (err) {
+						console.error(err.message);
+					}
+				});
+			}
+
 			querysync('UPDATE users SET session = ? WHERE ID = ?', [newsession, user[0].ID], (err, user) => {
 				if (err) {
 					console.error(err.message);
@@ -309,6 +319,7 @@ app.get('/saver', (req, res) => {
 
 app.get('/inscription', (req, res) => {
     var file = fs.readFileSync("site-web/inscription.html", 'utf8');
+    file = file.replace("{{erreur}}", signupErrors[req.query.erreur] || '');
     var form = fs.readFileSync("site-web/form.html", 'utf8');
 	const token = req.cookies.user;
 
@@ -441,89 +452,50 @@ app.get('/chat/bbl_chat.php', (req, res) => {
     return res.redirect('/');
 });
 
-app.get('/signup', (req, res) => {
-    if (req.query.validform == 'Inscription' && req.query.con_pseudo && req.query.con_password) {
-        if (req.query.con_pseudo.length < 3)
-            return res.send("RES=Ce pseudo est trop court.");
-        else if (req.query.con_pseudo.length > 10) {
-            return res.send("RES=Ce pseudo est trop long.");
-        } else if (req.query.con_password.length < 6) {
-            return res.send("RES=Ce mot de passe est trop court.");
-        } else if (req.query.con_password.length > 200) {
-            return res.send("RES=Ce mot de passe est trop long.");
-        } else {
-            querysync("SELECT COUNT(*) FROM users WHERE login = ? OR pseudo ?", [req.query.con_pseudo.toUpperCase(), req.query.con_pseudo.toUpperCase()], function(err, row) {
-                if (err) {
-                    console.error(err.message);
-                }
-                    return res.send("RES=Ce pseudo est déjà pris par un joueur.");
-            });
+const signupErrors = {
+    vide: "Veuillez remplir les champs.",
+    pseudo_court: "Ce pseudo est trop court (3 caractères minimum).",
+    pseudo_long: "Ce pseudo est trop long (10 caractères maximum).",
+    mdp_court: "Ce mot de passe est trop court (6 caractères minimum).",
+    mdp_long: "Ce mot de passe est trop long (200 caractères maximum).",
+    pris: "Ce pseudo est déjà pris par un joueur.",
+    serveur: "Erreur du serveur, réessayez plus tard."
+};
 
-            req.session.username = req.query.con_pseudo;
-            req.session.session = (Math.floor(Math.random() * 9999999) + 1000000).toString();
-            let skinColor = [0, 0, 88, 44, 44, 58, 0, 0, 0, 0];
-            let skinId = 7;
-            let bbl = 420;
-            let xp = 69;
-			let email = 'null@null.fr';
-			let ip0 = '0.0.0.0';
-			let last_ip0 = '0.0.0.0';
-			let skinsList0 = '';
-            let password = CryptoJS.enc.Hex.stringify(SHA512(private_key + req.query.con_password));
-			
-			console.error(req.query.con_pseudo);
-			console.error(password);
-			console.error(JSON.stringify(skinColor));
-			console.error(skinId);
-			console.error(bbl);
-			console.error(xp);
-			console.error(req.session.session);
-			console.error(email);
-			console.error(ip0);
-			console.error(last_ip0);
-			console.error(skinsList0);
-			//Contenu de la table users : ID, login, pseudo, password, email, session, bbl, xp, genre, fond_color, fond_image, grade, profile_theme, online_chat, briller, brillance, avatar_color, avatar_image, signature, lastsignature, registerdate, pays, skinaction, skinid, show_skin, skincolors, smiley, clan, fond_repeat, fond_fixed, last_chest, amis, neant, ip, last_ip, staff_titre, api_token, badges, birthdate, email_verified, skinsList 
-			querysync("INSERT INTO users (login, pseudo, password, skincolors, skinid, bbl, xp, session, email, ip, last_ip, skinsList) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [req.query.con_pseudo, req.query.con_pseudo, password, JSON.stringify(skinColor), skinId, bbl, xp, req.session.session, email, ip0, last_ip0,skinsList0 ], function(err) {
-                if (err) {
-                    console.error(err.message);
-					return res.send(err.message);
-                }
-				
-				req.session.uid = this.lastID
-            });
-			querysync("INSERT INTO chat (login) VALUES (?)", [req.query.con_pseudo], function(err) {
-				if (err) {
-                    console.error(err.message);
-					return res.send(err.message);
-                }
-			});
-			
-			//on ajoute les skins de bases
-			
-            let skinIds = [1, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 42, 43];
-            skinIds.forEach(skinId => {
-                querysync("SELECT color FROM skins WHERE ID = ?", [skinId], function(err, row) {
-                    if (err) {
-                        console.error(err.message);
-                    } else {
-                        let color = row[0].color;
-                        querysync("INSERT INTO skin (skinid, login, color) VALUES (?, ?, ?)", [skinId, req.query.con_pseudo, color], function(err) {
-                            if (err) {
-                                console.error(err.message);
-                            }
-                        });
-                    }
-                });
-            });
-			
-            req.session.skincolor = exportColor(readColor(skinColor));
-            req.session.skinid = skinId;
-            req.session.bbl = bbl;
-            req.session.xp = xp;
-            return res.redirect('/');
-        }
+// Verification du pseudo et creation dans la meme transaction : deux inscriptions simultanees ne peuvent pas prendre le meme.
+const createUser = dbbbl.transaction((pseudo, password) => {
+    if (dbbbl.prepare("SELECT 1 FROM users WHERE login = ? COLLATE NOCASE OR pseudo = ? COLLATE NOCASE").get(pseudo, pseudo)) return false;
+
+    let skinColor = [0, 0, 88, 44, 44, 58, 0, 0, 0, 0];
+    dbbbl.prepare("INSERT INTO users (login, pseudo, password, skincolors, skinid, bbl, xp, email, ip, last_ip, skinsList) VALUES (?, ?, ?, ?, 7, 420, 69, 'null@null.fr', '0.0.0.0', '0.0.0.0', '')").run(pseudo, pseudo, password, JSON.stringify(skinColor));
+    dbbbl.prepare("INSERT INTO chat (login) VALUES (?)").run(pseudo);
+
+    //on ajoute les skins de bases
+    let skinIds = [1, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 42, 43];
+    const addSkin = dbbbl.prepare("INSERT INTO skin (skinid, login, color) SELECT ID, ?, color FROM skins WHERE ID = ?");
+    skinIds.forEach(skinId => addSkin.run(pseudo, skinId));
+    return true;
+});
+
+app.post('/signup', async (req, res) => {
+    const fail = (error) => res.redirect('/inscription?erreur=' + error);
+    if (typeof req.body.con_pseudo != 'string' || typeof req.body.con_password != 'string') return fail('vide');
+
+    const pseudo = req.body.con_pseudo.trim();
+    const password = req.body.con_password;
+    if (!pseudo || !password) return fail('vide');
+    if (pseudo.length < 3) return fail('pseudo_court');
+    if (pseudo.length > 10) return fail('pseudo_long');
+    if (password.length < 6) return fail('mdp_court');
+    if (password.length > 200) return fail('mdp_long');
+
+    try {
+        if (!createUser(pseudo, await auth.hashPassword(password))) return fail('pris');
+    } catch (err) {
+        console.error(err);
+        return fail('serveur');
     }
-    return res.send("RES=Veuillez remplir les champs.");
+    return res.redirect('/');
 });
 
 app.get('/skin', (req, res) => {

@@ -122,6 +122,11 @@ Le client (Flash player inclu) n'est plus nécessaire pour jouer.
 Un fichier .bat vous permet de lancer le serveur directement.  
 ngrok vous permet de partager votre serveur publiquement, <a href="https://ngrok.com/">plus d'info...<a>
 
+## Clés secrètes
+
+Au premier démarrage, le serveur crée `Server/secrets.json` avec ses propres clés. Ne le partagez pas et ne le mettez pas sur git.  
+Si votre base contient des comptes créés avant ce fichier, copiez la valeur de l'ancienne variable `private_key` de `server.js` dans `legacyPasswordKey` : ils seront convertis à leur prochaine connexion.
+
 ## Comptes
 
 Aucun compte n'est fourni : créez le vôtre depuis l'onglet Inscription.  

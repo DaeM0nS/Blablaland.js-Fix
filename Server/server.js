@@ -253,9 +253,23 @@ app.post('/connexion', (req, res) => {
             res.redirect('/?erreur=connexion');
         } else {
             limiter.loginSucceeded(req.ip, con_pseudo);
+            // if (user.length == 0) {
+            //     const newUser = {
+            //         ID: 0,
+            //         login: req.query.con_pseudo,
+            //         pseudo: req.query.con_pseudo,
+            //         email: 'null@null.fr',
+            //         bbl : 420,
+            //         xp : 69,
+            //         session: newsession.toString(),
+            //         skincolors: '{}'
+            //         // Ajoutez d'autres champs si nécessaire...
+            //     }
+            //     user.push(newUser);
+            // }
             // Créez un nouvel objet utilisateur sans le mot de passe
             const userWithoutPassword = {
-                ID: user[0].ID,
+                ID: user[0].ID == null ? 0 : user[0].ID,
                 login: user[0].login,
                 pseudo: user[0].pseudo,
                 email: user[0].email,
@@ -792,9 +806,13 @@ function exportColor(arr) {
 
 function readColor(color) {
     let arr = new Array();
-
+    if (typeof color === 'string') {
     for (let i = 0; i < color.length; i++)
         arr.push(color.charCodeAt(i) - 1);
+    } else {
+        for (let i = 0; i < color.length; i++)
+        arr.push(color[i] - 1);
+    }
 
     return arr;
 }

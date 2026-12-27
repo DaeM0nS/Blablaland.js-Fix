@@ -1724,7 +1724,9 @@ class BblLogged extends BblCamera {
         packet = this.writePlayerState(packet, position, true, false);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode);
 		console.log('1725 mapId : ' + this.mapId);
-        this.map.maps[this.mapId].sendAll(packet);
+        if (this.map.maps != null && this.map.maps[this.mapId] != null) {
+            this.map.maps[this.mapId].sendAll(packet);
+        }
     }
     rewriteUser() {
         let packet = new SocketMessage(5, 3);

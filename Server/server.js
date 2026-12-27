@@ -482,7 +482,7 @@ const createUser = dbbbl.transaction((pseudo, password) => {
     dbbbl.prepare("INSERT INTO chat (login) VALUES (?)").run(pseudo);
 
     //on ajoute les skins de bases
-    let skinIds = [1, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 42, 43];
+    let skinIds = [1, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 42, 43, 569];
     const addSkin = dbbbl.prepare("INSERT INTO skin (skinid, login, color) SELECT ID, ?, color FROM skins WHERE ID = ?");
     skinIds.forEach(skinId => addSkin.run(pseudo, skinId));
     return true;

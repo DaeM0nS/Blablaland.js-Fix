@@ -122,15 +122,7 @@ Le client (Flash player inclu) n'est plus nécessaire pour jouer.
 Un fichier .bat vous permet de lancer le serveur directement.  
 ngrok vous permet de partager votre serveur publiquement, <a href="https://ngrok.com/">plus d'info...<a>
 
-Comptes existant déjà dans la BDD:  
+## Comptes
 
-```
-Pseudo: Admin
-Pass: Admin000
-
-Pseudo: Modo
-Pass: Modo000
-
-Pseudo: Membre
-Pass: Membre000
-```
+Aucun compte n'est fourni : créez le vôtre depuis l'onglet Inscription.  
+Pour le passer administrateur, mettez son champ `grade` à 800 ou plus dans la table `users` de `Server/bbl.db` (avec https://sqlitebrowser.org/dl/), puis reconnectez-vous.

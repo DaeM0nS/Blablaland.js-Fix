@@ -193,6 +193,7 @@ app.get('/', (req, res) => {
     }
 
     function setDefaultValues() {
+        if (req.query.erreur == 'connexion') form += '<span class="login_error">Identifiants incorrects</span>';
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
         file = file.replace("{{skinviewer}}", skinViewer());
@@ -219,10 +220,10 @@ app.get('/params.xml', (req, res) => {
 // pour récuperer les blabilions
 
 app.post('/scripts//chat/getBBL.php', (req, res) => {
-    var user = getUserBySession(req.session.session);
-    if (user) {
-        res.send(`BBL=${user.bbl}`);
-    }
+    // le jeu envoie sa session dans la requete
+    querysync("SELECT bbl FROM users WHERE session = ?", [req.body.SESSION], (err, rows) => {
+        res.send(`BBL=${rows && rows.length ? rows[0].bbl : 0}`);
+    });
 });
 
 // on passe sur la partie du site web
@@ -236,8 +237,8 @@ app.get('/connexion', (req, res) => {
         if (err) {
             console.error(err.message);
             res.status(500).send('Erreur serveur');
-        } else if (!user) {
-            res.status(401).send('Identifiants incorrects');
+        } else if (!user || user.length == 0) {
+            res.redirect('/?erreur=connexion');
         } else {
             // Créez un nouvel objet utilisateur sans le mot de passe
             const userWithoutPassword = {
@@ -270,7 +271,10 @@ app.get('/connexion', (req, res) => {
             return res.redirect("/")
         }
     });
-}});
+    } else {
+        res.redirect('/');
+    }
+});
 
 app.get('/saver', (req, res) => {
     if (req.query.session && req.query.color) {
@@ -380,8 +384,19 @@ app.get('/categories', (req, res) => {
 });
 
 app.get('/boutique', (req, res) => {
-  let file = fs.readFileSync("site-web/boutique.html", 'utf8');
-  res.send(file);
+    let file = fs.readFileSync("site-web/boutique.html", 'utf8');
+    let form = fs.readFileSync("site-web/form.html", 'utf8');
+
+    jwt.verify(req.cookies.user || '', secretKey, (err, user) => {
+        if (err) {
+            file = file.replace("{{form}}", form);
+            file = file.replace("{{skinviewer}}", skinViewer());
+        } else {
+            file = file.replace("{{form}}", '<h1>' + user.pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + user.bbl + ' BBL <br><img src="img/picto_xp.png"> ' + user.xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
+            file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
+        }
+        res.send(file);
+    });
 });
 
 app.post('/add-to-cart', (req, res) => {
@@ -765,18 +780,6 @@ String.prototype.replaceAll = function (search, replacement) {
     var target = this;
     return target.replace(new RegExp(search, 'g'), replacement);
 };
-
-function getUserBySession(sess) {
-    querysync("SELECT * FROM users WHERE session = ?", [sess], function(err, row) {
-        if (err) {
-            console.error(err.message);
-        }
-        if (row) {
-            return row;
-        }
-        return false;
-    });
-}
 
 // apercu du skin (viewskin.swf, lu par ruffle)
 function skinViewer(id, color) {

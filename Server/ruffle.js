@@ -36,6 +36,14 @@ function setupRuffle(app, httpServer, host, ports) {
             return { host: ${JSON.stringify(host)}, port: port, proxyUrl: ws + port };
         })
     };
+
+    // Quand le jeu active un de ses champs texte, ruffle prend le focus pour son clavier virtuel.
+    // Ne pas le laisser faire pendant que le joueur ecrit dans un champ du site (connexion...).
+    var focus = HTMLElement.prototype.focus;
+    HTMLInputElement.prototype.focus = function (options) {
+        if (this.id === 'virtual-keyboard' && document.activeElement instanceof HTMLInputElement) return;
+        focus.call(this, options);
+    };
 })();
 `);
     });

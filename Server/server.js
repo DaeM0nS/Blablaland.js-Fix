@@ -234,6 +234,30 @@ app.post('/scripts//chat/getBBL.php', (req, res) => {
 
 // on passe sur la partie du site web
 
+// Connecte le joueur : nouveau numero de session, jeton et cookies
+function openSession(res, user) {
+    const session = crypto.randomBytes(16).toString('hex');
+    const token = jwt.sign({
+        ID: user.ID == null ? 0 : user.ID,
+        login: user.login,
+        pseudo: user.pseudo,
+        email: user.email,
+        bbl: user.bbl,
+        xp: user.xp,
+        session: session
+    }, secretKey, { expiresIn: '1440m' });
+
+    res.cookie('skincolor', exportColor(JSON.parse(user.skincolors)), { maxAge: 900000, httpOnly: true });
+    res.cookie('skinid', user.skinid, { maxAge: 900000, httpOnly: true });
+    res.cookie('user', token, { maxAge: 900000, httpOnly: true, secure: false });
+
+    querysync('UPDATE users SET session = ? WHERE ID = ?', [session, user.ID], (err) => {
+        if (err) {
+            console.error(err.message);
+        }
+    });
+}
+
 app.post('/connexion', (req, res) => {
     const { con_pseudo, con_password } = req.body;
     if (typeof con_pseudo == 'string' && typeof con_password == 'string') {
@@ -245,7 +269,6 @@ app.post('/connexion', (req, res) => {
         for (const row of rows || []) {
             if (user.length == 0 && await auth.checkPassword(con_password, row.password)) user.push(row);
         }
-		let newsession = crypto.randomBytes(16).toString('hex');
         if (err) {
             console.error(err.message);
             res.status(500).send('Erreur serveur');
@@ -267,29 +290,6 @@ app.post('/connexion', (req, res) => {
             //     }
             //     user.push(newUser);
             // }
-            // Créez un nouvel objet utilisateur sans le mot de passe
-            const userWithoutPassword = {
-                ID: user[0].ID == null ? 0 : user[0].ID,
-                login: user[0].login,
-                pseudo: user[0].pseudo,
-                email: user[0].email,
-                bbl : user[0].bbl,
-                xp : user[0].xp,
-                session: newsession.toString(),
-                // Ajoutez d'autres champs si nécessaire...
-            };
-			
-			let skincolor = exportColor(JSON.parse(user[0].skincolors));
-			let skinid = user[0].skinid;
-			
-			res.cookie('skincolor',skincolor , { maxAge: 900000, httpOnly: true }); // cookie modifiable
-			res.cookie('skinid',skinid , { maxAge: 900000, httpOnly: true }); // cookie modifiable
-            // Générez le token d'authentification
-            const token = jwt.sign(userWithoutPassword, secretKey, { expiresIn: '1440m' });
-
-            // Stockez le token dans un cookie sécurisé
-            res.cookie('user', token, { maxAge: 900000, httpOnly: true, secure: false });
-			
 			if (auth.isLegacy(user[0].password)) {
 				querysync('UPDATE users SET password = ? WHERE ID = ?', [await auth.hashPassword(con_password), user[0].ID], (err) => {
 					if (err) {
@@ -298,11 +298,7 @@ app.post('/connexion', (req, res) => {
 				});
 			}
 
-			querysync('UPDATE users SET session = ? WHERE ID = ?', [newsession, user[0].ID], (err, user) => {
-				if (err) {
-					console.error(err.message);
-				}
-			});			
+            openSession(res, user[0]);
             return res.redirect("/")
         }
     });
@@ -340,6 +336,17 @@ app.get('/saver', (req, res) => {
         });
         return res.send("");
     }
+});
+
+// anciennes adresses du site, ouvertes par les boutons du jeu (.swf)
+app.get('/site/:page', (req, res) => {
+    const page = req.params.page;
+    if (page == 'inscription.php') return res.redirect('/inscription');
+    if (page == 'mon_compte.php' || page == 'blabillons.php') return res.redirect('/infocompte');
+    if (page.startsWith('shop_')) return res.redirect('/boutique');
+    if (page.startsWith('jeu_')) return res.redirect('/howplay');
+    // profils, news, invitations... : ces pages n'existent plus
+    res.redirect('/info');
 });
 
 app.get('/inscription', (req, res) => {
@@ -399,7 +406,6 @@ app.get('/skins', (req, res) => {
         const offset = req.query.offset ? parseInt(req.query.offset) : 0;
         const limit = req.query.limit ? parseInt(req.query.limit) : 10;
         const sql = `SELECT skins.* FROM skins LEFT JOIN skin ON skins.id = skin.skinid AND skin.login = ? WHERE skin.id IS NULL AND skins.name LIKE ? AND skins.category LIKE ? AND skins.disponible != 0 ORDER BY skins.id DESC LIMIT ? OFFSET ?`;
-        console.log([user.login, search, category, limit, offset]);
 		querysync(sql, [user.login, search, category, limit, offset], (err, rows) => {
             if (err) {
                 throw err;
@@ -438,19 +444,14 @@ app.get('/boutique', (req, res) => {
 app.post('/add-to-cart', (req, res) => {
     const token = req.cookies.user;
     if (!token) {
-				console.log('non autorise');
-
         return res.status(401).send('Non autorisé');
     }
 
     jwt.verify(token, secretKey, (err, user) => {
         if (err) {
-						console.log('token invalide');
-
             return res.status(403).send('Token invalide');
         }
 
-		console.log('before requete');
         const skinId = req.body.skinId;
         const sql = `INSERT INTO skin (skinid, login, color, fav) SELECT ?, ?, color, 0 FROM skins WHERE id = ?`;
         querysync(sql, [skinId, user.login, skinId], (err, result) => {
@@ -458,7 +459,6 @@ app.post('/add-to-cart', (req, res) => {
                 console.error(err.message);
                 res.status(500).send('Une erreur s\'est produite lors de l\'ajout du skin');
             } else {
-				console.log('ok');
                 res.send('Skin ajouté avec succès');
             }
         });
@@ -516,6 +516,7 @@ app.post('/signup', async (req, res) => {
 
     try {
         if (!createUser(pseudo, await auth.hashPassword(password))) return fail('pris');
+        openSession(res, dbbbl.prepare("SELECT * FROM users WHERE login = ?").get(pseudo));
     } catch (err) {
         console.error(err);
         return fail('serveur');
@@ -601,6 +602,97 @@ app.get('/info', (req, res) => {
     }
 });
 
+const passwordMessages = {
+    ok: "Ton mot de passe a été changé.",
+    actuel: "Le mot de passe actuel est incorrect.",
+    different: "Les deux nouveaux mots de passe ne sont pas identiques.",
+    court: "Le nouveau mot de passe est trop court (6 caractères minimum).",
+    long: "Le nouveau mot de passe est trop long (200 caractères maximum).",
+    essais: "Trop d'essais. Réessaie dans 15 minutes.",
+    serveur: "Erreur du serveur, réessaie plus tard."
+};
+
+app.post('/motdepasse', async (req, res) => {
+    const answer = (code) => res.redirect('/infocompte?mdp=' + code);
+    const { actuel, nouveau, confirmation } = req.body;
+    try {
+        const { ID } = jwt.verify(req.cookies.user || '', secretKey);
+        const user = dbbbl.prepare("SELECT * FROM users WHERE ID = ?").get(ID);
+        if (!user) return res.redirect('/infocompte');
+
+        if (typeof actuel != 'string' || typeof nouveau != 'string') return answer('actuel');
+        if (nouveau !== confirmation) return answer('different');
+        if (nouveau.length < 6) return answer('court');
+        if (nouveau.length > 200) return answer('long');
+
+        // Meme limite d'essais que la connexion
+        if (!limiter.tryLogin(req.ip, user.login)) return answer('essais');
+        if (!await auth.checkPassword(actuel, user.password)) return answer('actuel');
+        limiter.loginSucceeded(req.ip, user.login);
+
+        dbbbl.prepare("UPDATE users SET password = ? WHERE ID = ?").run(await auth.hashPassword(nouveau), user.ID);
+        // Nouveau numero de session : l'ancien ne permet plus d'entrer dans le jeu
+        openSession(res, user);
+        return answer('ok');
+    } catch (err) {
+        if (err instanceof jwt.JsonWebTokenError) return res.redirect('/infocompte');
+        console.error(err);
+        return answer('serveur');
+    }
+});
+
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (char) => '&#' + char.charCodeAt(0) + ';');
+
+app.get('/infocompte', (req, res) => {
+    let user;
+    try {
+        // Donnees lues en base : celles du jeton datent de la connexion
+        const { ID } = jwt.verify(req.cookies.user || '', secretKey);
+        user = dbbbl.prepare(`SELECT pseudo, bbl, xp, grade, skinid, skincolors,
+            (SELECT name FROM skins WHERE id = users.skinid) AS skin,
+            (SELECT COUNT(DISTINCT skinid) FROM skin WHERE login = users.login) AS skins
+            FROM users WHERE ID = ?`).get(ID);
+    } catch (err) {
+        if (!(err instanceof jwt.JsonWebTokenError)) throw err;
+    }
+
+    let form = fs.readFileSync("site-web/form.html", 'utf8');
+    let viewer = skinViewer();
+    let account = '<p>Connecte-toi en haut de la page pour voir les infos de ton compte, ou <a href="/inscription">crée un compte</a>.</p>';
+    let password = '';
+    if (user) {
+        const message = Object.hasOwn(passwordMessages, req.query.mdp || '') ? passwordMessages[req.query.mdp] : '';
+        password = `<form class="password-form" action="/motdepasse" method="post">
+            <h2>Changer de mot de passe</h2>
+            <label>Mot de passe actuel <input type="password" name="actuel" maxlength="200" autocomplete="current-password" required></label>
+            <label>Nouveau mot de passe <input type="password" name="nouveau" minlength="6" maxlength="200" autocomplete="new-password" required></label>
+            <label>Confirme le nouveau <input type="password" name="confirmation" minlength="6" maxlength="200" autocomplete="new-password" required></label>
+            <p><input type="submit" value="Changer"></p>
+            ${message && `<p class="${req.query.mdp == 'ok' ? 'success' : 'error'}">${message}</p>`}
+        </form>`;
+        const pseudo = escapeHtml(user.pseudo);
+        const number = (value) => Number(value).toLocaleString('fr-FR');
+        form = `<h1>${pseudo}</h1><br><img src="img/picto_bbl.png"> ${user.bbl} BBL <br><img src="img/picto_xp.png"> ${user.xp} XP<br><a href="/disconnect">Déconnexion</a>`;
+        viewer = skinViewer(user.skinid, exportColor(JSON.parse(user.skincolors)));
+        const rows = [
+            ['Pseudo', pseudo],
+            ['Blabillons', number(user.bbl) + ' BBL'],
+            ['Expérience', number(user.xp) + ' XP'],
+            ['Skin porté', escapeHtml(user.skin || 'n°' + user.skinid) + ' (<a href="/skin">changer</a>)'],
+            ['Skins possédés', number(user.skins) + ' (<a href="/boutique">boutique</a>)']
+        ];
+        if (user.grade >= 800) rows.push(['Grade', 'Administrateur']);
+        account = '<table class="account">' + rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('') + '</table>';
+    }
+
+    const page = fs.readFileSync("site-web/infocompte.html", 'utf8')
+        .replace("{{form}}", () => form)
+        .replaceAll("{{skinviewer}}", () => viewer)
+        .replace("{{compte}}", () => account)
+        .replace("{{motdepasse}}", () => password);
+    res.send(page);
+});
+
 app.get('/howplay', (req, res) => {
     var file = fs.readFileSync("site-web/howplay.html", 'utf8');
     var form = fs.readFileSync("site-web/form.html", 'utf8');
@@ -680,7 +772,7 @@ app.get('/rules', (req, res) => {
 });
 
 app.get('/scripts/profil/getSkinList.php', (req, res) => {
-        return res.send("Made by Undi and xcore, thanks to .ca staff");
+        return res.send("Made by Undi and xcore, thanks to .ca staff, DaeM0nS");
 });
 
 app.post('/scripts/profil/getSkinList.php', (req, res) => {

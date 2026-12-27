@@ -2,6 +2,7 @@ var bsplit = require('buffer-split');
 var zlib = require('zlib');
 var net = require('net');
 var fs = require('fs');
+var playerPosition = require('../position.js');
 
 var GlobalProperties = require("./bbl/GlobalProperties.js");
 var variables = require("./maps/variables.js");
@@ -1459,7 +1460,7 @@ class BblCamera {
                 packet.bitWriteBoolean(true); //html
                 packet.bitWriteBoolean(false); //alerte
                 packet.bitWriteString(`\n<font color=\'#022ebf\'>Bienvenue sur <font color=\'#bf0202\'><a href="https://github.com/Undi95/Blablaland.js-Fix" target="_blank">blablaland.js</a></font> ! [v0.0.8.3] \
-                \nDévelopper : <font color=\'#bf0202\'>GregVido, Undi, Xcoder, .ca staff</font>`);				
+                \nDévelopper : <font color=\'#bf0202\'>GregVido, Undi, Xcoder, .ca staff, DaeM0nS</font>`);				
                 this.send(packet);
                 this.connected = true;
             } else if (stype == 5) { // ici a vérifier pour les skin
@@ -1469,6 +1470,7 @@ class BblCamera {
                 var server_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
                 this.cameraList.setMapId(camera_id, map_id);
                 this.readPlayerState(loc5);
+                playerPosition.publish(this.socket, map_id, this.mainUser);
                 this.teleportToMap(camera_id, map_id, server_id, methode_id);
             } else if (stype == 6) {
                 //if(this.isTouriste) return;
@@ -1723,7 +1725,6 @@ class BblLogged extends BblCamera {
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode);
         packet = this.writePlayerState(packet, position, true, false);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode);
-		console.log('1725 mapId : ' + this.mapId);
         if (this.map.maps != null && this.map.maps[this.mapId] != null) {
             this.map.maps[this.mapId].sendAll(packet);
         }
@@ -1816,9 +1817,11 @@ class BblLogged extends BblCamera {
             let query = this.server.database('SELECT * from users WHERE session = ?', [this.session] );
             if (query.length > 0) {
                 query = query[0];				
-				if (query.skinid != this.skinId || !arraysEqual(this.skinColor, query.skincolors.split(','))) {
+                // Seulement si le skin a vraiment change : renvoyer l'etat du joueur en plein mouvement le desynchronise
+                const skinColor = JSON.parse(query.skincolors);
+                if (query.skinid != this.skinId || !arraysEqual(this.skinColor, skinColor)) {
                     this.skinId = query.skinid;
-                    this.skinColor = JSON.parse(query.skincolors);
+                    this.skinColor = skinColor;
                     if (this.data.MONTURE) {
                         let packet = new SocketMessage();
                         packet.bitWriteUnsignedInt(32, this.data.MONTURE[1]);
@@ -2784,7 +2787,6 @@ class BblLogged extends BblCamera {
                     return;
                 }
                 if (type == 4) {
-                    console.log(id, byteReceveid);
                     if (id != 458595 && byteReceveid != 10754) {
                         this.sendError("Les fichiers clients ne sont pas valide.");
                     } else {
@@ -2844,6 +2846,7 @@ class BblLogged extends BblCamera {
                 var GP_Timer = loc5.bitReadUnsignedInt(32);
                 this.GPTimer = GP_Timer;
                 this.readPlayerState(loc5);
+                playerPosition.publish(this.socket, this.mapId, this.mainUser);
                 if (stype == 2) {
                     packet = new SocketMessage(5, 4, this);
                     packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
@@ -7885,7 +7888,6 @@ class ServerBBL {
                 let mapId = parseInt(Math.random() * Object.keys(mapData).length);
                 if (mapId in mapData) {
                     loc1 = false;
-                    console.log("=> kdo", mapId)
                     this.map.createMap(mapId);
                     let map = this.map.maps[mapId],
                         obj_id = map.objectPid,
@@ -7917,7 +7919,6 @@ class ServerBBL {
                 let mapId = parseInt(Math.random() * Object.keys(mapData).length);
                 if (mapId in mapData) {
                     loc2 = false;
-                    console.log("=> kdo2", mapId)
                     this.map.createMap(mapId);
                     let map = this.map.maps[mapId],
                         obj_id = map.objectPid,
@@ -7949,7 +7950,6 @@ class ServerBBL {
                 let mapId = parseInt(Math.random() * Object.keys(mapData).length);
                 if (mapId in mapData) {
                     loc3 = false;
-                    console.log("=> star", mapId)
                     this.map.createMap(mapId);
                     let map = this.map.maps[mapId],
                         obj_id = map.objectPid,
@@ -7990,7 +7990,6 @@ class ServerBBL {
                 let mapId = parseInt(Math.random() * Object.keys(mapData).length);
                 if (mapId in mapData) {
                     loc4 = false;
-                    console.log("=> cle", mapId)
                     this.map.createMap(mapId);
                     let map = this.map.maps[mapId],
                         obj_id = map.objectPid,
@@ -8031,7 +8030,6 @@ class ServerBBL {
                 let mapId = parseInt(Math.random() * Object.keys(mapData).length);
                 if (mapId in mapData) {
                     loc5 = false;
-                    console.log("=> bienvenue", mapId)
                     this.map.createMap(mapId);
                     let map = this.map.maps[mapId],
                         obj_id = map.objectPid,

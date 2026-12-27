@@ -408,6 +408,82 @@ content a {
     color: rgb(38, 14, 255);
 }
 
+.account-box {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 30px;
+    margin: 15px 0;
+}
+
+.account-box .skinviewer {
+    flex: none;
+    width: 94px;
+}
+
+.account-box .skinviewer #skinviewerframe {
+    display: block;
+    top: 0;
+    right: 0;
+    box-sizing: border-box;
+}
+
+.password-form {
+    display: inline-block;
+    margin: 5px 0 15px;
+    text-align: right;
+}
+
+.password-form h2 {
+    margin: 0 0 10px;
+    font-size: 16px;
+    text-align: center;
+}
+
+.password-form label {
+    display: block;
+    margin-bottom: 8px;
+}
+
+.password-form input[type="password"] {
+    width: 200px;
+    margin-left: 10px;
+    padding: 4px;
+}
+
+.password-form p {
+    text-align: center;
+}
+
+.password-form .success {
+    color: #2b8a00;
+}
+
+.password-form .error {
+    color: #c40000;
+}
+
+.account {
+    border-collapse: collapse;
+}
+
+.account th,
+.account td {
+    padding: 6px 14px;
+    text-align: left;
+    border-bottom: 1px solid #ddd;
+}
+
+#controls-help {
+    width: 950px;
+    margin: 6px auto 0;
+    text-align: center;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 13px;
+    color: #fff;
+    text-shadow: 0 1px 2px #03436b;
+}
+
 #chat {
     margin-left: calc(50% - calc(950px / 2));
 }

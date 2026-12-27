@@ -1,7 +1,7 @@
 {
     "allowTouriste":"true",
     "msgErrorTouriste":"Les touristes ont été bloqué.",
-    "showPacketsType":"true",
+    "showPacketsType":"false",
     "allowEditSkinId": "true",
     "allowEditSkinColor": "true",
     "ip": "localhost"

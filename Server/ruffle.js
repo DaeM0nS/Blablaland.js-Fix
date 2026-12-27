@@ -9,6 +9,7 @@ const net = require('net');
 const path = require('path');
 const express = require('express');
 const { WebSocketServer, createWebSocketStream } = require('ws');
+const position = require('./position.js');
 
 const ruffleDir = path.dirname(require.resolve('@ruffle-rs/ruffle/package.json'));
 
@@ -23,6 +24,9 @@ function setupRuffle(app, httpServer, host, ports) {
     app.get('/ruffle-config.js', (req, res) => {
         res.type('application/javascript').send(`(function () {
     var ws = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/socket/';
+    // relie la partie au suivi de sa position (controls.js)
+    var id = Array.from(crypto.getRandomValues(new Uint8Array(16)), function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+    window.BblPositionUrl = ws.replace('/socket/', '/position?id=') + id;
     window.RufflePlayer = window.RufflePlayer || {};
     window.RufflePlayer.config = {
         publicPath: '/ruffle/',
@@ -33,7 +37,7 @@ function setupRuffle(app, httpServer, host, ports) {
         letterbox: 'off',
         warnOnUnsupportedContent: false,
         socketProxy: ${JSON.stringify(ports)}.map(function (port) {
-            return { host: ${JSON.stringify(host)}, port: port, proxyUrl: ws + port };
+            return { host: ${JSON.stringify(host)}, port: port, proxyUrl: ws + port + '?id=' + id };
         })
     };
 
@@ -51,20 +55,30 @@ function setupRuffle(app, httpServer, host, ports) {
 
     const wss = new WebSocketServer({ noServer: true });
     httpServer.on('upgrade', (req, socket, head) => {
-        const match = /^\/socket\/(\d+)$/.exec(req.url);
+        const page = /^\/position\?id=([0-9a-f]{32})$/.exec(req.url);
+        if (page) {
+            wss.handleUpgrade(req, socket, head, (client) => position.addPage(page[1], client));
+            return;
+        }
+        const match = /^\/socket\/(\d+)(?:\?id=([0-9a-f]{32}))?$/.exec(req.url);
         const port = match && Number(match[1]);
         if (!ports.includes(port)) {
             socket.destroy();
             return;
         }
-        wss.handleUpgrade(req, socket, head, (client) => relay(client, port));
+        wss.handleUpgrade(req, socket, head, (client) => relay(client, port, match[2]));
     });
 }
 
-function relay(client, port) {
+function relay(client, port, id) {
     const web = createWebSocketStream(client);
     const game = net.connect(port, '127.0.0.1');
     game.setNoDelay(true);
+    if (id) {
+        let localPort;
+        game.on('connect', () => position.addGame(id, localPort = game.localPort));
+        game.on('close', () => position.removeGame(localPort));
+    }
     // Une coupure d'un cote ferme l'autre, pour que le joueur quitte bien le jeu.
     web.on('error', () => game.destroy());
     game.on('error', () => client.terminate());

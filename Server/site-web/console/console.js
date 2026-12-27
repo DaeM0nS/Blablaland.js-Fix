@@ -20458,6 +20458,7 @@ loadData(){let r4,r5,r1,r2,r3;
 r4=(0>>>0);
 r5=null;
 r1=$.n(D.flash$net$URLVariables);
+r1.SESSION=D.consolebbl$GlobalConsoleProperties.console.session;
 r1.CACHE=new Date().getTime();
 r1.UID=this.parent.data.UID;
 r2=$.n(D.flash$net$URLRequest,(D.bbl$GlobalProperties.scriptAdr+"console/getWeekAccess.php"));

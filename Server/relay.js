@@ -7,12 +7,14 @@
 const net = require('net');
 const { WebSocketServer, createWebSocketStream } = require('ws');
 const position = require('./position.js');
+const adresses = require('./adresses.js');
 
 /**
  * @param httpServer serveur http (ou https) qui recoit les WebSocket
  * @param ports ports TCP des univers, les seuls joignables par le relais
+ * @param trustProxy lit l'adresse du joueur dans X-Forwarded-For
  */
-function setupRelay(httpServer, ports) {
+function setupRelay(httpServer, ports, trustProxy) {
     const wss = new WebSocketServer({ noServer: true });
     httpServer.on('upgrade', (req, socket, head) => {
         const page = /^\/position\?id=([0-9a-f]{32})$/.exec(req.url);
@@ -26,19 +28,26 @@ function setupRelay(httpServer, ports) {
             socket.destroy();
             return;
         }
-        wss.handleUpgrade(req, socket, head, (client) => relay(client, port, match[2]));
+        const forwarded = trustProxy && req.headers['x-forwarded-for'];
+        const ip = forwarded ? forwarded.split(',').pop().trim() : req.socket.remoteAddress;
+        wss.handleUpgrade(req, socket, head, (client) => relay(client, port, match[2], ip));
     });
 }
 
-function relay(client, port, id) {
+function relay(client, port, id, ip) {
     const web = createWebSocketStream(client);
     const game = net.connect(port, '127.0.0.1');
     game.setNoDelay(true);
-    if (id) {
-        let localPort;
-        game.on('connect', () => position.addGame(id, localPort = game.localPort));
-        game.on('close', () => position.removeGame(localPort));
-    }
+    let localPort;
+    game.on('connect', () => {
+        localPort = game.localPort;
+        adresses.set(localPort, ip);
+        if (id) position.addGame(id, localPort);
+    });
+    game.on('close', () => {
+        adresses.remove(localPort);
+        if (id) position.removeGame(localPort);
+    });
     // Une coupure d'un cote ferme l'autre, pour que le joueur quitte bien le jeu.
     web.on('error', () => game.destroy());
     game.on('error', () => client.terminate());

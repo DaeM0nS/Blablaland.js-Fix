@@ -3,6 +3,7 @@ var zlib = require('zlib');
 var net = require('net');
 var fs = require('fs');
 var playerPosition = require('../position.js');
+var adresses = require('../adresses.js');
 
 var GlobalProperties = require("./bbl/GlobalProperties.js");
 var variables = require("./maps/variables.js");
@@ -15,6 +16,17 @@ var rawdata = fs.readFileSync('config.json');
 var config = JSON.parse(rawdata);
 let conf = {};
 let ipBan = ["51.254.136.44"];
+
+// Droit de la console demande pour chaque message de type 4 (grades reglables dans la console)
+const consoleRights = {
+    2: 'LIGHTEFFECT',
+    5: 'DROITSCHANGE',
+    9: 'MSGMAP',
+    10: 'MSGALLMAP',
+    12: 'FREEPRISON',
+    20: 'ADVACCESS',
+    28: 'MASSBAN'
+};
 
 var powerInfo = {
     10002: [2, 3, 99999, 5, 5, new SocketMessage()], //TP
@@ -482,6 +494,83 @@ class BblCamera {
             if (this.server.userList[i].pid == pid) return this.server.userList[i];
         }
         return null;
+    }
+    // Joueur en jeu (pas en console) avec ce compte
+    getPlayerByUid(uid) {
+        return Object.values(this.server.userList).find((client) => uid && client.uid == uid && !client.isConsole) || null;
+    }
+    // La console ne compte pas comme une presence en jeu
+    majEnLigne() {
+        this.server.database('UPDATE users SET online_chat = ? WHERE ID = ?', [this.getPlayerByUid(this.uid) ? 1 : 0, this.uid]);
+    }
+    // Message du serveur dans le Modo Chat de cette console
+    consoleInfo(text) {
+        let p = new SocketMessage(6, 5);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
+        p.bitWriteBoolean(true);
+        p.bitWriteBoolean(false);
+        p.bitWriteString(text);
+        this.send(p);
+    }
+    // Grade minimum de chaque droit : la console s'en sert pour activer ses boutons
+    sendDroits() {
+        let p = new SocketMessage(6, 7);
+        for (const grade of this.server.conf.console.droits()) p.bitWriteUnsignedInt(16, grade);
+        this.send(p);
+    }
+    // Met un compte en prison, meme hors ligne
+    emprisonner(uid, motif, duree) {
+        const target = this.server.conf.console.getUser(uid);
+        if (!target || target.grade >= this.grade) return this.consoleInfo(`Prison refusée pour ${target ? target.pseudo : 'le compte ' + uid} : ${target ? 'grade trop élevé' : 'introuvable'}.`);
+        const user = this.getPlayerByUid(uid);
+        // un joueur actif gagne 1 xp toutes les 90 secondes
+        const expire = (user ? user.xp : target.xp) + Math.max(1, Math.ceil(duree * 60 / 90));
+        this.server.database('UPDATE chat SET prison_motif = ?, xp_expire = ?, mapId = 10 WHERE login = ?', [motif, expire, target.login]);
+        this.server.conf.console.addCasier(uid, 'BAN', motif, this.pseudo, duree);
+        if (user) {
+            user.sendMsg(`${user.pseudo} a été mis en prison par ${this.pseudo}.`, { ALL: true });
+            user.sendMsg(`Motif : ${motif} (${duree} min)`);
+            user.teleporterEnPrison();
+        }
+    }
+    // Depuis une autre planete aussi
+    teleporterEnPrison() {
+        // en plein changement de map : attend la fin du chargement
+        if (!this.mapLoaded) return this.connected && setTimeout(this.teleporterEnPrison.bind(this), 1000);
+        const planete = this.transportToPlanete;
+        this.transportToPlanete = 10;
+        this.teleportToMap(1, 10, 0, 6, { ALL: true });
+        this.transportToPlanete = planete;
+    }
+    // Remplace les mots de l'Insultron et previent les consoles. canal : 2 = public, 3 = prive
+    filtrerInsultes(text, canal) {
+        const badword = this.server.conf.badword;
+        for (const word in badword) {
+            const [points, remplacement, , , lettres, censure, toutCensurer] = badword[word];
+            if (!badword[word][canal]) continue;
+            let exp, cherche = text;
+            try {
+                exp = new RegExp(word, 'gi');
+            } catch (e) {
+                exp = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+            }
+            // meme simplification que le simulateur de la console
+            if (lettres) cherche = text.replace(/[éèê]/gi, 'e').replace(/[@à]/gi, 'a').replace(/(.)\1*/gi, '$1').replace(/[\x00-\x2F\x3A-\x40\x5B-\x60\x7b-\xff]+/gi, '');
+            if (cherche.search(exp) == -1) continue;
+            for (const client of Object.values(this.server.userList)) {
+                if (!client.isConsole || !this.server.conf.console.autorise(client.grade, 'DROITSVINSULTRON')) continue;
+                let p = new SocketMessage(6, 9);
+                p.bitWriteUnsignedInt(32, 0);
+                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
+                p.bitWriteString(this.pseudo);
+                p.bitWriteUnsignedInt(7, points);
+                p.bitWriteString(text);
+                client.send(p);
+            }
+            if (censure && toutCensurer) return remplacement || '*vive blablaland*';
+            if (censure) text = text.replace(exp, () => remplacement);
+        }
+        return text;
     }
     getUserObjectByUID(param1) {
         let test = this.server.database('SELECT * from users WHERE id = ?', [param1] );
@@ -1035,14 +1124,16 @@ class BblCamera {
         this.connectionLost();
         this.socket.end();
     }
-    query(param1) {
-        return this.server.database(param1);
+    query(param1, params) {
+        return this.server.database(param1, params);
     }
     parsedEventMessage(type, stype, loc5) {
        
         var packet;   //Patch here 
         if (type == 4) {       //if (!user.uid) {  return; } 
             if (!this.isConsole) { return;  }
+            const droits = this.server.conf.console;
+            if (consoleRights[stype] && !droits.autorise(this.grade, consoleRights[stype])) return this.consoleInfo('Action refusée : grade insuffisant.');
             if (stype == 1) {
                 let pid = loc5.bitReadUnsignedInt(16),
                     text = loc5.bitReadString();
@@ -1096,21 +1187,17 @@ class BblCamera {
                         client.send(p);
                     }
                 }
-            } else if (stype == 4) {
-                let pid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID),
-                    text = loc5.bitReadString();
-                let user = this.getUserByPid(pid);
-                if (user) {
-                    if (user.grade < this.grade) {
-                        user.sendError(text);
-                    }
-                }
+            } else if (stype == 4) { // motifs enregistres : les consoles rechargent la liste
+                for (const client of Object.values(this.server.userList)) if (client.isConsole) client.send(new SocketMessage(6, 6));
+            } else if (stype == 5) { // droits enregistres
+                for (const client of Object.values(this.server.userList)) if (client.isConsole) client.sendDroits();
             } else if (stype == 6) {
                 let pid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID),
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString();
                 let user = this.getUserByPid(pid);
+                if (droits.sanction(this.grade, 'lvlmp', text) === null) return this.consoleInfo('Message refusé : grade insuffisant pour ce motif.');
                 if (user) {
                     let p2 = new SocketMessage(1, 5);
                     p2.bitWriteBoolean(false);
@@ -1128,6 +1215,8 @@ class BblCamera {
                     text = loc5.bitReadString();
                 let user = this.getUserByPid(pid);
                 if (user) {
+                    if (user.grade >= this.grade || droits.sanction(this.grade, 'lvlkick', text) === null) return this.consoleInfo(`Kick de ${user.pseudo} refusé : grade insuffisant.`);
+                    if (user.uid) droits.addCasier(user.uid, 'KICK', text, this.pseudo);
                     packet = new SocketMessage(1, 5);
                     packet.bitWriteBoolean(false);
                     packet.bitWriteBoolean(true);
@@ -1136,27 +1225,19 @@ class BblCamera {
                     packet.bitWriteString(this.pseudo);
                     packet.bitWriteString(`Kické : ${text}`);
                     user.send(packet);
-                    user.sendError("");
-                    this.sendMsg(`${user.pseudo} a été kické par ${this.pseudo}.`, {
+                    user.sendMsg(`${user.pseudo} a été kické par ${this.pseudo}.`, {
                         ALL: true
-                    })
+                    });
+                    user.sendError("");
                 }
             } else if (stype == 8) {
                 let userId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
                     jsp = loc5.bitReadBoolean(),
                     motif = loc5.bitReadString(),
                     temps = loc5.bitReadUnsignedInt(16);
-                let user = this.getUserByUid(userId);
-                if (user) {
-                    this.server.database('UPDATE chat SET prison_motif = ? WHERE login = ? ', [motif, user.login]);
-					var xptmp = parseInt(user.xp + temps * 1.5)
-                    this.server.database('UPDATE chat SET xp_expire = ? WHERE login = ?',[xptmp, user.login]);
-                    this.server.database('UPDATE chat SET mapId = 10 WHERE login = ? ', [user.login]);
-                    user.teleportToMap(1, 10, 0, 6);
-                    this.sendMsg(`${user.pseudo} a été mis en prison par ${this.pseudo}.`, {
-                        ALL: true
-                    });
-                }
+                const duree = droits.sanction(this.grade, 'lvlban', motif, temps);
+                if (duree === null) return this.consoleInfo('Prison refusée : grade insuffisant pour ce motif.');
+                this.emprisonner(userId, motif, duree);
             } else if (stype == 9) {
                 let mapId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID),
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
@@ -1181,6 +1262,7 @@ class BblCamera {
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString(),
                     all_uni = loc5.bitReadBoolean();
+                if (all_uni && !droits.autorise(this.grade, 'MSGALLUNI')) return this.consoleInfo('Action refusée : grade insuffisant.');
                 this.serverId = serverId;
                 let p;
                 for (var client in this.server.userList) {
@@ -1215,11 +1297,15 @@ class BblCamera {
             } else if (stype == 12) {
                 let uid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
                     motif = loc5.bitReadString();
-                let user = this.getUserByUid(uid);
+                const target = droits.getUser(uid);
+                if (!target) return;
+                let user = this.getPlayerByUid(uid);
+                droits.addCasier(uid, 'LIBERE', motif, this.pseudo);
+                this.server.database('UPDATE chat SET xp_expire = 0 WHERE login = ?', [target.login]);
                 if (user) {
-                    user.teleportToMap(1, 9, 0, 4, {
-                        ALL: 1
-                    });
+                    if (user.mapId == 10) user.teleportToMap(1, 9, 0, 4, { ALL: 1 });
+                } else {
+                    this.server.database('UPDATE chat SET mapId = 9, posX = ?, posY = ? WHERE login = ? AND mapId = 10', [respawn[9][0], respawn[9][1], target.login]);
                 }
             } else if (stype == 15) {
                 let pid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID),
@@ -1228,6 +1314,7 @@ class BblCamera {
                     server = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
                 let user = this.getUserByPid(pid);
                 if (user) {
+                    if (!droits.autorise(this.grade, user.uid == this.uid ? 'DROITSTELEPORTS' : 'DROITSTELEPORTO')) return this.consoleInfo('Action refusée : grade insuffisant.');
                     user.teleportToMap(1, mapId, server, 4);
                 }
             } else if (stype == 20) {
@@ -1308,9 +1395,18 @@ class BblCamera {
                 this.server.conf.data.ip.push(ip);
                 ipBan.push(ip);
                 this.server.database('INSERT INTO banip (ip) VALUES (?)',[ip]);
+            } else if (stype == 24) { // ferme la console d'un autre membre
+                let user = this.server.console[loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID)],
+                    motif = loc5.bitReadString();
+                if (!user) return;
+                if (!droits.autorise(this.grade, 'KICKCONSOLE') || user.grade >= this.grade) return this.consoleInfo('Action refusée : grade insuffisant.');
+                user.sendError(motif || 'Tu as été déconnecté de la console.');
+            } else if (stype == 28) { // prison pour une liste de comptes, avec la duree maximum
+                let motif = loc5.bitReadString();
+                while (loc5.bitReadBoolean()) this.emprisonner(loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID), motif, 999);
             } else if (stype == 30) {
                 let uid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID);
-                let user = this.getUserByUid(uid);
+                let user = this.getPlayerByUid(uid);
                 if (user) {
                     if (!this.server.conf.data.POURSUITE) this.server.conf.data.POURSUITE = {};
                     this.server.conf.data.POURSUITE[uid] = [this, user.pseudo];
@@ -1324,7 +1420,7 @@ class BblCamera {
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, user.serverId);
                     p.bitWriteBoolean(true);
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, uid);
-                    p.bitWriteUnsignedInt(32, user.grade < this.grade ? user.ip : 0);
+                    p.bitWriteUnsignedInt(32, user.grade < this.grade && droits.autorise(this.grade, 'VIEWIP') ? user.ip : 0);
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_GRADE, user.grade);
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID, user.mainUser.skinId);
                     p.bitWriteString(user.pseudo);
@@ -1389,6 +1485,11 @@ class BblCamera {
                         this.sendError(config.msgErrorTouriste);
                         return;
                     }
+                }
+                if (this.firstmap && !this.isConsole) {
+                    const joueurs = Object.values(this.server.userList).filter((client) => !client.isConsole && client != this).length;
+                    if (this.grade < 200 && joueurs >= this.server.conf.console.maxJoueurs()) return this.sendError("L'univers est complet, réessaie plus tard.");
+                    if (this.uid > 0 && !this.connected) this.server.conf.console.addConnexion(this.uid, this.pseudo, this.ip, false);
                 }
                 this.cameraId = new Camera(1, this.mapId);
                 this.cameraList = new CameraManager();
@@ -1607,7 +1708,8 @@ class BblCamera {
                         p.bitWriteBoolean(this.firstmap);
                         if (this.firstmap) {
                             p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                            p.bitWriteUnsignedInt(32, this.server.conf.data.POURSUITE[i][0].grade > this.grade ? this.ip : 0);
+                            const suiveur = this.server.conf.data.POURSUITE[i][0].grade;
+                            p.bitWriteUnsignedInt(32, suiveur > this.grade && this.server.conf.console.autorise(suiveur, 'VIEWIP') ? this.ip : 0);
                             p.bitWriteUnsignedInt(GlobalProperties.BIT_GRADE, this.grade);
                             p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID, this.mainUser.skinId);
                             p.bitWriteString(this.pseudo);
@@ -1796,15 +1898,11 @@ class BblLogged extends BblCamera {
                 let p = new SocketMessage(2, 11);
                 p.bitWriteUnsignedInt(32, this.xp);
                 this.send(p);
-                if (this.mapId == 10 && this.xp >= this.getUserObjectByUID(this.uid).expire) {
-                    this.teleportToMap(1, 9, 0, 6, {
-                        ALL: true
-                    });
-                }
-                else {
-                    if (this.map_id == 10 && !opts.ALL) {
-                        this.sendMsg("Tu ne peux pas t'échapper de la prison comme ça!");
-                       return;
+                if (this.mapId == 10) {
+                    const [chat] = this.server.database('SELECT xp_expire FROM chat WHERE login = ?', [this.login]);
+                    if (chat && chat.xp_expire > 0 && this.xp >= chat.xp_expire) {
+                        this.server.database('UPDATE chat SET xp_expire = 0 WHERE login = ?', [this.login]);
+                        this.teleportToMap(1, 9, 0, 6, { ALL: true });
                     }
                 }
             }
@@ -1949,7 +2047,8 @@ class BblLogged extends BblCamera {
                         this.mainUser.position.y = chat.posY;
                         this.mainUser.direction = chat.direction;
 
-                        this.ip = 0;
+                        this.ip = adresses.get(this.socket);
+                        if (user.briller) this.fxUser[19] = [1, 19, this.fxManager.executeFXUserMessage({ id: 1, lightEffectColor: parseInt(user.brillance, 16) || 0 })];
                         this.xp = user.xp;
                         this.sex = user.genre;
                         this.uid = user.ID;
@@ -2637,25 +2736,7 @@ class BblLogged extends BblCamera {
                         } catch (e) {}
                     }
                 }
-                let badword = this.server.conf.badword;
-                for (let word in badword) {
-                    if (text.includes(word) && badword[word][2]) {
-                        for (var b in this.server.userList) {
-                            let client = this.server.userList[b];
-                            if (client.isConsole) {
-                                let p = new SocketMessage(6, 9);
-                                p.bitWriteUnsignedInt(32, 0);
-                                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(7, badword[word][0]);
-                                p.bitWriteString(text);
-                                client.send(p);
-                                if (badword[word][5]) text = text.replace(word, badword[word][1]);
-                                if (badword[word][6]) text = badword[word][1];
-                            }
-                        }
-                    }
-                }
+                text = this.filtrerInsultes(text, 2);
                 packet = new SocketMessage(5, 7, this);
                 packet.bitWriteBoolean(false); //html
                 packet.bitWriteBoolean(false); //modo
@@ -2678,6 +2759,7 @@ class BblLogged extends BblCamera {
                 if (user) {
                     for (var i in this.server.conf.data.POURSUITE) {
                         if (this.server.conf.data.POURSUITE[i][1] == this.pseudo) {
+                            if (!this.server.conf.console.autorise(this.server.conf.data.POURSUITE[i][0].grade, 'TRACKMP')) continue;
                             let p = new SocketMessage(7, 5);
                             p.bitWriteUnsignedInt(32, 0);
                             p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
@@ -2697,6 +2779,7 @@ class BblLogged extends BblCamera {
                     }
                     for (var i in this.server.conf.data.POURSUITE) {
                         if (this.server.conf.data.POURSUITE[i][1] == user.pseudo) {
+                            if (!this.server.conf.console.autorise(this.server.conf.data.POURSUITE[i][0].grade, 'TRACKMP')) continue;
                             let p = new SocketMessage(7, 5);
                             p.bitWriteUnsignedInt(32, 0);
                             p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, user.uid);
@@ -2714,25 +2797,7 @@ class BblLogged extends BblCamera {
                             } catch (e) {}
                         }
                     }
-                    let badword = this.server.conf.badword;
-                    for (let word in badword) {
-                        if (text.includes(word) && badword[word][3]) {
-                            for (var b in this.server.userList) {
-                                let client = this.server.userList[b];
-                                if (client.isConsole) {
-                                    let p = new SocketMessage(6, 9);
-                                    p.bitWriteUnsignedInt(32, 0);
-                                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                                    p.bitWriteString(this.pseudo);
-                                    p.bitWriteUnsignedInt(7, badword[word][0]);
-                                    p.bitWriteString(text);
-                                    client.send(p);
-                                    if (badword[word][5]) text = text.replace(word, badword[word][1]);
-                                    if (badword[word][6]) text = badword[word][1];
-                                }
-                            }
-                        }
-                    }
+                    text = this.filtrerInsultes(text, 3);
                     let p = new SocketMessage(1, 5);
                     p.bitWriteBoolean(true);
                     p.bitWriteBoolean(false);
@@ -2855,6 +2920,9 @@ class BblLogged extends BblCamera {
                     this.server.console[this.pid] = this;
                     this.server.addClient(this);
                     this.isConsole = true;
+                    this.server.conf.console.addConnexion(this.uid, this.pseudo, this.ip, true);
+                    this.sendDroits();
+                    this.majEnLigne();
                     this.cameraList.clear();
                     let p = new SocketMessage(6, 2);
                     for (var i in this.server.userList) {
@@ -7531,6 +7599,7 @@ class Client extends BblLogged {
             this.server.delClient(this);
         } else if (this.isConsole) {
             delete this.server.console[this.pid];
+            this.majEnLigne();
             let p = new SocketMessage(6, 3);
             p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
             for (var i in this.server.userList) {

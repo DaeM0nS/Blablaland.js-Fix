@@ -489,7 +489,8 @@ function pick(o, x, y, m) {
         if (c.$depth !== undefined) { let cut = false; for (let j = i - 1; j >= 0; j--) { const k = o.$ch[j]; if (k.$clip && k.$depth !== undefined && k.$clip >= c.$depth && !inside(k, x, y)) { cut = true; break; } } if (cut) continue; }
         const r = pick(c, x, y, mul(m, c.$m));
         if (!r) continue;
-        if (r === true) { if (o.mouseEnabled) return o; behind = true; continue; }
+        // un texte fixe pose sur un bouton ne doit pas l'empecher de recevoir le clic
+        if (r === true) { if (o.mouseEnabled && !(c instanceof root.flash$text$StaticText)) return o; behind = true; continue; }
         if (o.mouseChildren) return r;
         if (o.mouseEnabled) return o;
     }

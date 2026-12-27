@@ -14,6 +14,7 @@ const ipfilter = require('express-ipfilter').IpFilter
 const crypto = require('crypto');
 const auth = require('./auth.js');
 const limiter = require('./limiter.js');
+const setupConsole = require('./console.js');
 var request = require('request');
 const jwt = require('jsonwebtoken');
 let conf = {};
@@ -159,6 +160,8 @@ app.use(session({
     resave: true,
     saveUninitialized: true
 }));
+// les listes de la console (motifs, Insultron) envoient beaucoup de variables
+app.use('/scripts/console', bodyParser.urlencoded({ extended: false, limit: '1mb', parameterLimit: 10000 }));
 app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(cookieParser());
@@ -851,8 +854,11 @@ app.get('/scripts/profil/setSkinData.php', (req, res) => {
 });
 
 
+// scripts de la console de moderation (/console)
+conf.console = setupConsole(app, dbbbl, conf, [origine, legende, fury]);
+
 // trafic du jeu, du navigateur vers les univers
-setupRelay(http, [12301, 12302, 12303]);
+setupRelay(http, [12301, 12302, 12303], config.trustProxy == "true");
 
 app.use(express.static('site-web'));
 

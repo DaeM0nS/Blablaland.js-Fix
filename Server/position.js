@@ -2,7 +2,7 @@
  * Position des personnages, pour le deplacement a la souris (site-web/controls.js).
  *
  * Le jeu envoie sa position au serveur a chaque changement de mouvement. La page ne peut pas la lire
- * dans le .swf : elle ouvre un WebSocket /position?id=... avec le meme id que celui de sa partie.
+ * dans le jeu : elle ouvre un WebSocket /position?id=... avec le meme id que celui de sa partie.
  */
 const mapSize = require('./blablaland/maps/sizes.js');
 

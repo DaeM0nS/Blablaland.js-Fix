@@ -554,3 +554,7 @@ menusignup {
   margin-top: 6px; /* Add a top margin */
   margin-bottom: 16px; /* Bottom margin */
 };
+.skin-preview {
+    border: 0;
+    background: transparent;
+}

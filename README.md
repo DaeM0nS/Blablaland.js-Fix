@@ -31,10 +31,16 @@ Méthode la plus simple:
 
 ## Sans Flash Player
 
-Les fichiers .swf d'origine sont lus dans le navigateur par [Ruffle](https://ruffle.rs) (`Server/ruffle.js`).  
-Un navigateur ne peut pas ouvrir de socket TCP : le trafic du jeu passe par un WebSocket, `/socket/<port>`, sur le port du site, puis le serveur le relaie vers l'univers (12301 à 12303).  
-Pour jouer à distance, seul le port du site (80) doit donc être ouvert. Derrière un reverse proxy, pensez à autoriser les WebSocket.  
-Pour mettre Ruffle à jour : `npm install @ruffle-rs/ruffle@latest` dans le dossier Server.
+Le jeu n'utilise plus ni Flash Player ni Ruffle : chaque ancien fichier .swf a été converti en JavaScript (`skin.swf` est devenu `skin.js`, `map.swf` est devenu `map.js`...).
+
+- `Server/site-web/moteur/` : le moteur qui dessine le jeu dans un canvas, joue les sons et relie le clavier, la souris et le réseau.
+- `Server/site-web/data/media/` : les images et les sons extraits, partagés entre tous les fichiers.
+- `Server/tools/convert/` : le convertisseur. Pour ajouter un ancien fichier, déposez le .swf à sa place dans `site-web` (par exemple `site-web/data/skin/700/skin.swf`), puis lancez dans le dossier Server : `node tools/convert/convert.js site-web`. Le .swf peut ensuite être supprimé.
+
+Les .swf d'origine restent disponibles dans l'historique git (branche `navigateur-sans-flash`).
+
+Un navigateur ne peut pas ouvrir de socket TCP : le trafic du jeu passe par un WebSocket, `/socket/<port>`, sur le port du site, puis le serveur le relaie vers l'univers (12301 à 12303, voir `Server/relay.js`).  
+Pour jouer à distance, seul le port du site (80) doit donc être ouvert. Derrière un reverse proxy, pensez à autoriser les WebSocket.
 
 ## NEWS v0.0.4.4
 	- Ajout des pouvoirs (certains bugs)

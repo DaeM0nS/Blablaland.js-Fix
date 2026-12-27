@@ -1,8 +1,7 @@
 <html>
 <header>
     <link rel="stylesheet" href="styles.css">
-    <script src="/ruffle-config.js"></script>
-    <script src="/ruffle/ruffle.js"></script>
+    <script src="/moteur/charger.js"></script>
 </header>
 
 <body>
@@ -39,11 +38,10 @@
 	<table>
 <tbody>
 <tr>
-<object type="application/x-shockwave-flash" data="data/profil.swf?v=2" height="550" width="600">
-    <param name="bgcolor" value="#222">
-    <param name="wmode" value="opaque">
-    <param name="flashvars" value="SESSION={{session}}&amp;USERID=81">
-</object>
+<div id="profil" style="width:600px;height:550px"></div>
+<script>
+    lancerJeu({ element: document.getElementById("profil"), url: "/data/profil.js?v=2", params: { SESSION: "{{session}}", USERID: "81" }, background: "#222" });
+</script>
 </tr></tbody></table>
 </content>
 </body>

@@ -2777,56 +2777,11 @@ class BblLogged extends BblCamera {
                 this.mainUser.speed.y = 0;
                 this.reloadPlayerState();
             } else if (stype == 16) {
-                /*const folder = ["skin", "fx", "map", "smiley"];
-                const name = ["skin.swf", "fx.swf", "map.swf", "SmileyPack.swf"]
-                const type = loc5.bitReadUnsignedInt(4) - 1;
-                const id = loc5.bitReadUnsignedInt(32);
-                const byteReceveid = loc5.bitReadUnsignedInt(32);
-                if (!fs.existsSync(`site-web/data/${folder[type]}/${id}/`) && type != 4) {
-                    this.sendError("Les fichiers clients ne sont pas valide.");
-                    return;
-                }
-                if (type == 4) {
-                    if (id != 458595 && byteReceveid != 10754) {
-                        this.sendError("Les fichiers clients ne sont pas valide.");
-                    } else {
-                        this.externalLoaded = true;
-                        setTimeout(function () {
-                            if (!this.data.EXTERNAL_OK) this.sendError("Les fichiers clients ne sont pas valide.");
-                        }.bind(this), 20 * 1000);
-                    }
-                    return;
-                }
-                const file = fs.readFileSync(`site-web/data/${folder[type]}/${id}/${name[type]}`);
-                zlib.inflate(file.slice(8), function (err, buf) {
-                    var data = Buffer.from(file.slice(0, 8));
-                    const unzip = Buffer.concat([data, buf]);
-                    var byte = 0;
-                    for (var loc4 = 0; loc4 < unzip.length - 8; loc4 += 5) {
-                        byte = byte + loc4 * unzip[loc4 + 8];
-                    }
-                    byte = ToUint32(byte);
-                    if (byte != byteReceveid) this.sendError("Les fichiers clients ne sont pas valide.");
-                }.bind(this));*/
+                // taille de fichier envoyee par le client : plus verifiee
             } else if (stype == 18) {
                 var id = loc5.bitReadUnsignedInt(32);
                 if (id == this.chatBuffer.id) {
                     this.allowChat = true;
-                    /*const chat = fs.readFileSync(`site-web/chat/chat.swf`);
-                    try {
-                        zlib.inflate(chat.slice(8), function(err, buf) {
-                            var data = Buffer.from(chat.slice(0, 8));
-                            const unzip = Buffer.concat([data, buf]);
-                            for (var loc19 = 0; loc19 < this.chatBuffer.size; loc19++) {
-                                const loc20 = (loc19 + this.chatBuffer.position) % (unzip.length - 8);
-                                this.allowChat = true;
-                                if (unzip[loc20 + 8] != loc5.bitReadUnsignedInt(8)) {
-                                    //this.sendError("Les fichiers clients ne sont pas valide.");
-                                    return;
-                                }
-                            }
-                        }.bind(this));
-                    } catch (e) { this.sendError("Aie, une erreur est survenue [CODE : #001]"); }*/
                 } else this.sendError("Les fichiers clients ne sont pas valide.");
             } else if (stype == 21) {
                 this.data.EXTERNAL_OK = "ok";

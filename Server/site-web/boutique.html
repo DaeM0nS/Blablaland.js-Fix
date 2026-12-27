@@ -5,10 +5,7 @@
     <title>Boutique de Skins</title>
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/css/bootstrap.min.css">
     <link rel="stylesheet" href="styles.css">
-    <script src="/ruffle-config.js"></script>
     <!-- un lecteur par skin : les navigateurs limitent le nombre de contextes WebGL, pas les canvas 2D -->
-    <script>window.RufflePlayer.config.preferredRenderer = "canvas";</script>
-    <script src="/ruffle/ruffle.js"></script>
 </header>
 
 <body>
@@ -85,7 +82,7 @@
                         <div class="col-lg-4 col-md-6 mb-4">
                             <div class="card h-100">
 							<div class="div_showskin" id="div_showSkin_2" style="background-color:#FFFFFF; width:100px; height:130px; background-image:url(/data/left/skin_bg_18.jpg); no-repeat center center fixed-webkit-background-size:cover;-moz-background-size:cover;-o-background-size:cover;background-size:cover; margin-left: auto; margin-right: auto; margin-top : 20px;">
-                                <embed type="application/x-shockwave-flash" base="/data/" src="/data/viewskin.swf?SHOWBIG=1&SKINID=${skin.id}&SKINCOLOR=${skin.color}" id="skinviewerframe" width="100" height="130">
+                                <iframe src="/apercu.html?SHOWBIG=1&SKINID=${skin.id}&SKINCOLOR=${skin.color}" class="skin-preview" width="100" height="130" loading="lazy"></iframe>
 							</div>
                                 <div class="card-body">
                                     <h4 class="card-title">${skin.name}</h4>

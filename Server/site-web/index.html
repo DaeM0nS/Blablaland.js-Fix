@@ -1,8 +1,7 @@
 <html>
 <header>
     <link rel="stylesheet" href="styles.css">
-    <script src="/ruffle-config.js"></script>
-    <script src="/ruffle/ruffle.js"></script>
+    <script src="/moteur/charger.js"></script>
 </header>
 
 <body>
@@ -41,16 +40,16 @@
 
     <script type="text/javascript" >
 		
-        const player = window.RufflePlayer.newest().createPlayer();
-        player.id = "DIV_TCHAT_SWF";
+        const player = document.createElement("div");
+        player.id = "DIV_TCHAT";
         player.style.width = "950px";
         player.style.height = "560px";
         document.getElementById("chat").appendChild(player);
-        player.ruffle().load({
-            url: "/chat/chat.swf?CACHE_VERSION=104",
-            parameters: { FBFROMAPP: 0, FBAPPID: "395450240451647", SESSION: "{{session}}", DAILYMSG: "Vous pouvez modifier votre skin ou visualiser tout ceux disponible via l'onglet du haut 'Changer de skin'.", DAILYMSGSECU: "Si tu partage les identifiants de ton adresse email avec quelqu'un... il aura la possibilité de te voler ton compte Blablaland. Fais bien attention" },
-            backgroundColor: "#A3DAFD",
-            allowScriptAccess: true
+        lancerJeu({
+            element: player,
+            url: "/chat/chat.js?CACHE_VERSION=104",
+            params: { FBFROMAPP: 0, FBAPPID: "395450240451647", SESSION: "{{session}}", DAILYMSG: "Vous pouvez modifier votre skin ou visualiser tout ceux disponible via l'onglet du haut 'Changer de skin'.", DAILYMSGSECU: "Si tu partage les identifiants de ton adresse email avec quelqu'un... il aura la possibilité de te voler ton compte Blablaland. Fais bien attention" },
+            background: "#A3DAFD"
         });
     </script>
     <script src="controls.js"></script>

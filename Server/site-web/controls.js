@@ -7,7 +7,7 @@
  *   - chat : le clavier ecrit dans le chat, jusqu'a l'envoi du message ou un clic dans le decor.
  */
 (function () {
-    const player = document.getElementById('DIV_TCHAT_SWF');
+    const player = document.getElementById('DIV_TCHAT');
     const help = document.getElementById('controls-help');
     const GAME_WIDTH = 950, GAME_HEIGHT = 560, SCENE_HEIGHT = 425;
     const CHAT_FIELD = [150, 546];
@@ -51,7 +51,7 @@
     // Vrai si le joueur ecrit dans un champ du site (connexion...)
     function typingInPage() {
         const active = document.activeElement;
-        return active && active !== player && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+        return active && !player.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
     }
 
     window.addEventListener('keydown', (event) => {
@@ -140,7 +140,7 @@
 
     // ---- Souris
 
-    const canvas = () => player.shadowRoot && player.shadowRoot.querySelector('canvas');
+    const canvas = () => player.querySelector('canvas');
 
     function toGame(event) {
         const rect = player.getBoundingClientRect();

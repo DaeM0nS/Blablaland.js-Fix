@@ -9,7 +9,7 @@ var fs = require('fs');
 const replace = require('buffer-replace');
 var zlib = require('zlib');
 var ServerBBL = require('./blablaland/blablaland.js');
-const setupRuffle = require('./ruffle.js');
+const setupRelay = require('./relay.js');
 const ipfilter = require('express-ipfilter').IpFilter
 const crypto = require('crypto');
 const auth = require('./auth.js');
@@ -338,7 +338,7 @@ app.get('/saver', (req, res) => {
     }
 });
 
-// anciennes adresses du site, ouvertes par les boutons du jeu (.swf)
+// anciennes adresses du site, ouvertes par les boutons du jeu
 app.get('/site/:page', (req, res) => {
     const page = req.params.page;
     if (page == 'inscription.php') return res.redirect('/inscription');
@@ -851,8 +851,8 @@ app.get('/scripts/profil/setSkinData.php', (req, res) => {
 });
 
 
-// lecture des .swf sans flash player
-setupRuffle(app, http, servername, [12301, 12302, 12303]);
+// trafic du jeu, du navigateur vers les univers
+setupRelay(http, [12301, 12302, 12303]);
 
 app.use(express.static('site-web'));
 
@@ -870,11 +870,11 @@ String.prototype.replaceAll = function (search, replacement) {
     return target.replace(new RegExp(search, 'g'), replacement);
 };
 
-// apercu du skin (viewskin.swf, lu par ruffle)
+// apercu du skin
 function skinViewer(id, color) {
     const skinId = parseInt(id) || 7;
     const skinColor = /^(%[0-9a-f]{2})+$/i.test(color) ? color : '%01%01%59%2c%2c%3c%01%01%01%01';
-    return `<embed type="application/x-shockwave-flash" base="/data/" src="/data/viewskin.swf?SHOWBIG=1&SKINID=${skinId}&SKINCOLOR=${skinColor}" height="106" width="80" id="skinviewerframe">`;
+    return `<iframe src="/apercu.html?SHOWBIG=1&SKINID=${skinId}&SKINCOLOR=${skinColor}" height="106" width="80" id="skinviewerframe" class="skin-preview"></iframe>`;
 }
 
 function charToHex(number) {

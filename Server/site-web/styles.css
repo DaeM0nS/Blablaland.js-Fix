@@ -426,9 +426,14 @@ a {
     background: green;
 }
 
-.skinviewer iframe {
+.skinviewer #skinviewerframe {
     position: relative;
-    top: -110px;
+    top: -46px;
+}
+
+.div_showskin #skinviewerframe {
+    top: 0;
+    right: 0;
 }
 
 menusignup {

@@ -7,10 +7,8 @@ Développé par GregVido, Xcoder et Undi.
 
 
 Pour utiliser ce rétro, vous allez avoir besoin de nodejs (https://nodejs.org/en/).  
-D'un navigateur qui supporte flash comme Pale Moon (https://www.palemoon.org/download.shtml).  
-Et Flash Player (https://ia801806.us.archive.org/13/items/flashplayer32_0r0_371_win/flashplayer32_0r0_371_win.msi).  
+D'un navigateur récent (Chrome, Edge, Firefox...). Flash Player n'est plus nécessaire.
 
-Ou du launcher disponible dans ce git.  
 Une fois téléchargé, exécutez-le et installez-le.  
 Créez un dossier, n'importe ou sur votre ordinateur, que vous nommerez 'blablaland.js' pour cet exemple, nous allons en créer un sur le bureau.  
 Ouvrez l'invite de commande (windows + r > cmd), et entrez la commande :  
@@ -21,7 +19,7 @@ Ensuite, nous allons démarrer le serveur, en effectuant la commande:
 ```
 npm start
 ```
-Enjoy ! Vous pouvez désormer accéder à l'émulateur en allant sur http://localhost avec un navigateur supportant flash player.
+Enjoy ! Vous pouvez désormer accéder à l'émulateur en allant sur http://localhost avec votre navigateur.
 
 Méthode la plus simple:
 
@@ -29,8 +27,14 @@ Méthode la plus simple:
 	- Allez dans le dossier Serveur
 	- Ouvrez launch.bat
 	- Enjoy! Votre serveur se lance si nodejs est bien installé
-	- Décompressez le launcher
-	- Ouvrez launch.bat dans dossier Client pour vous connecter à votre serveur
+	- Ouvrez http://localhost dans votre navigateur
+
+## Sans Flash Player
+
+Les fichiers .swf d'origine sont lus dans le navigateur par [Ruffle](https://ruffle.rs) (`Server/ruffle.js`).  
+Un navigateur ne peut pas ouvrir de socket TCP : le trafic du jeu passe par un WebSocket, `/socket/<port>`, sur le port du site, puis le serveur le relaie vers l'univers (12301 à 12303).  
+Pour jouer à distance, seul le port du site (80) doit donc être ouvert. Derrière un reverse proxy, pensez à autoriser les WebSocket.  
+Pour mettre Ruffle à jour : `npm install @ruffle-rs/ruffle@latest` dans le dossier Server.
 
 ## NEWS v0.0.4.4
 	- Ajout des pouvoirs (certains bugs)
@@ -114,7 +118,7 @@ Il se trouve dans le dossier Server, voici le fonctionnement:
 ## Client
 
 Le client est le même que celui de blablaland.fun.  
-Flash player est inclu dans le client.  
+Le client (Flash player inclu) n'est plus nécessaire pour jouer.  
 Un fichier .bat vous permet de lancer le serveur directement.  
 ngrok vous permet de partager votre serveur publiquement, <a href="https://ngrok.com/">plus d'info...<a>
 

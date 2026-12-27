@@ -9,6 +9,7 @@ var fs = require('fs');
 const replace = require('buffer-replace');
 var zlib = require('zlib');
 var ServerBBL = require('./blablaland/blablaland.js');
+const setupRuffle = require('./ruffle.js');
 const ipfilter = require('express-ipfilter').IpFilter
 var CryptoJS = require("crypto-js");
 var SHA512 = require("crypto-js/sha512");
@@ -194,7 +195,7 @@ app.get('/', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -205,7 +206,7 @@ app.get('/', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.color + ' height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
         res.send(file);
     }
 });
@@ -324,7 +325,7 @@ app.get('/inscription', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -335,7 +336,7 @@ app.get('/inscription', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.skincolor + '" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
 
         res.send(file);
     }
@@ -532,7 +533,7 @@ app.get('/skin', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -543,7 +544,7 @@ app.get('/skin', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.skincolor + '" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
 
         res.send(file);
     }
@@ -571,7 +572,7 @@ app.get('/info', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -582,7 +583,7 @@ app.get('/info', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.skincolor + '" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
 
         res.send(file);
     }
@@ -610,7 +611,7 @@ app.get('/howplay', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -621,7 +622,7 @@ app.get('/howplay', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.skincolor + '" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
 
         res.send(file);
     }
@@ -649,7 +650,7 @@ app.get('/rules', (req, res) => {
     function setDefaultValues() {
         file = file.replace("{{form}}", form);
         file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=7&SKINCOLOR=%01%01%59%2c%2c%3c%01%01%01%01" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer());
         res.send(file);
     }
 
@@ -660,7 +661,7 @@ app.get('/rules', (req, res) => {
 
         file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
         file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", '<iframe allowfullscreen src="/data/viewskin.swf?SHOWBIG=1&SKINID=' + (req.cookies.skinid || 7) + '&SKINCOLOR=' + req.cookies.skincolor + '" height="150" width="80" id="skinviewerframe"></iframe>');
+        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
 
         res.send(file);
     }
@@ -746,6 +747,9 @@ app.get('/scripts/profil/setSkinData.php', (req, res) => {
 });
 
 
+// lecture des .swf sans flash player
+setupRuffle(app, http, servername, [12301, 12302, 12303]);
+
 app.use(express.static('site-web'));
 
 http.listen(port, function () {
@@ -772,6 +776,13 @@ function getUserBySession(sess) {
         }
         return false;
     });
+}
+
+// apercu du skin (viewskin.swf, lu par ruffle)
+function skinViewer(id, color) {
+    const skinId = parseInt(id) || 7;
+    const skinColor = /^(%[0-9a-f]{2})+$/i.test(color) ? color : '%01%01%59%2c%2c%3c%01%01%01%01';
+    return `<embed type="application/x-shockwave-flash" base="/data/" src="/data/viewskin.swf?SHOWBIG=1&SKINID=${skinId}&SKINCOLOR=${skinColor}" height="106" width="80" id="skinviewerframe">`;
 }
 
 function charToHex(number) {

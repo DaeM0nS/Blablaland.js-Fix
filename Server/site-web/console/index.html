@@ -1,0 +1,22 @@
+<header>
+    <link rel="stylesheet" href="styles.css">
+    <script src="../ruffle-config.js"></script>
+    <script src="../ruffle/ruffle.js"></script>
+</header>
+<body topmargin="0" leftmargin="0" marginwidth="0" marginheight="0" bgcolor="#A3DAFD">
+    <div id="div_chat"></div>
+    <script type="text/javascript" >
+        const player = window.RufflePlayer.newest().createPlayer();
+        player.id = "DIV_TCHAT_SWF";
+        player.style.width = "950px";
+        player.style.height = "560px";
+        document.getElementById("div_chat").appendChild(player);
+
+        player.ruffle().load({
+            url: "console.swf?CACHE_VERSION=0",
+            parameters: { SESSION: "{{session}}" },
+            backgroundColor: "#A3DAFD",
+            allowScriptAccess: true
+        });
+    </script>
+</body>

@@ -109,7 +109,7 @@ process.on('uncaughtException', function(exception) {
     console.log(exception);
 });
 
-var port = 80;
+var port = 1234;
 
 //si vous voulez activer le https
 

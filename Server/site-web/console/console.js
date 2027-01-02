@@ -9544,10 +9544,12 @@ this.serverTimeCount=5;
 this.getServerTimeLunch();
 return;
 }
-getPID(){let r1;
+getPID(){let r2,r1;
+r2=12416;
 r1=$.n(D.net$SocketMessage);
 r1.bitWriteUnsignedInt(D.bbl$GlobalProperties.BIT_TYPE,1);
 r1.bitWriteUnsignedInt(D.bbl$GlobalProperties.BIT_STYPE,3);
+r1.bitWriteSignedInt(16,r2);
 this.send(r1);
 return;
 }
@@ -9877,7 +9879,7 @@ if(!s0){break b242;}
 this.stopStream();
 break b242;}
 this.sendWRToServer(true);
-this.stream=$.n(D.flash$media$Sound,$.n(D.flash$net$URLRequest,("http://listen.radionomy.com/extradance?&lang=auto&codec=mp3&volume=100&introurl=&tracking=true&autoplay=true&jsevents=false&cache="+new Date().getTime())));
+this.stream=$.n(D.flash$media$Sound,$.n(D.flash$net$URLRequest,("/radio?cache="+new Date().getTime())));
 this.stream.addEventListener(D.flash$events$IOErrorEvent.IO_ERROR,$.m(this,"nextRetry"));
 this.stream.addEventListener(D.flash$events$Event.COMPLETE,$.m(this,"nextRetry"));
 this.streamChannel=this.stream.play();
@@ -15242,7 +15244,7 @@ onMessage(r1){let r2;
 b191:{this.mouseChildren=true;
 this.alpha=1;
 r2=(this.chback.message.bitReadUnsignedInt(8)|0);
-if(r2!=0){if(r2!=1){D.consolebbl$GlobalConsoleProperties.console.msgPopup.open(({"APP":D.PopupMessage,"TITLE":"Reponse serveur : ","DEPEND":this}),({"MSG":("Erreur inconnue : "+r2),"ACTION":"OK"}));
+if(r2!=0){if(r2!=1){D.consolebbl$GlobalConsoleProperties.console.msgPopup.open(({"APP":D.PopupMessage,"TITLE":"Reponse serveur : ","DEPEND":this}),({"MSG":({2:"Cette IP \xe9tait bannie : elle ne l'est plus.",3:"Cette IP ne peut pas \xeatre bannie : c'est la tienne, celle du serveur ou celle d'un membre de grade \xe9gal ou sup\xe9rieur.",4:"Grade insuffisant."}[r2]||("Erreur inconnue : "+r2)),"ACTION":"OK"}));
 break b191;}
 D.consolebbl$GlobalConsoleProperties.console.msgPopup.open(({"APP":D.PopupMessage,"TITLE":"Reponse serveur : ","DEPEND":this}),({"MSG":"Mauvaise syntaxe d'IP","ACTION":"OK"}));
 break b191;}
@@ -25451,7 +25453,7 @@ r5=undefined;
 r4=undefined;
 }
 b210:{if(!r2){break b210;}
-this.informServer(r1.ip,r1.uid,r1.pid,r1.mapInform,r1.msgInform);
+this.informServer(r1.ip,r1.uid,r1.pid,r3.nbMapInform>0,r3.nbMsgInform>0);
 }
 b263:{r1.trackerInstance=r3;
 r4=r3;
@@ -26817,6 +26819,7 @@ r5.grade=r4.bitReadUnsignedInt(D.bbl$GlobalProperties.BIT_GRADE);
 r5.pseudo=r4.bitReadString();
 r5.login=r4.bitReadString();
 r5.secretChat=r4.bitReadUnsignedInt(D.bbl$GlobalProperties.BIT_GRADE);
+{const u=this.consoleChatUserList.find(u=>u!==r5&&u.pid===r5.pid);if(u){this.consoleChatUserList.splice(this.consoleChatUserList.indexOf(u),1);this.dispatchEvent($.n(D.flash$events$Event,"chatChangeUser"));r1.stopImmediatePropagation();break b860;}}
 this.dispatchEvent($.n(D.flash$events$Event,"chatChangeUser"));
 this.addLocalMessage((("<span class='info'>*** Connection de "+r5.pseudo)+" ***</span>"));
 r1.stopImmediatePropagation();

@@ -83,12 +83,93 @@ this.win.redraw();
 this.win.addEventListener("onKill",$.m(this,"onKillEvt"),false,0,true);
 this.win.x=((Math.random()*300)+300);
 this.win.y=((Math.random()*50)+100);
+this.prepareGrid();
+this.fxManager.setReady();
 return;
 }
-setShotMode(r1){r1=(!!r1);
-b7:{if(!r1){break b7;}
+// La grille n'etait pas terminee dans le jeu d'origine : pions, tour de jeu et resultat
+prepareGrid(){
+const intro=this.fontPanel.getChildByName("introMc");
+if(intro){intro.visible=false;} // image de la Blablataille navale
+this.coups=[];
+this.monTour=false;
+this.txt_p1.textColor=0x0099dd;
+this.txt_p2.textColor=0xff0094;
+this.txt_p1.x=20;
+this.txt_p2.x=225;
+this.txt_p1.y=130;
+this.txt_p2.y=130;
+this.content.visible=true;
+this.content.mouseEnabled=false;
+this.content.mouseChildren=false;
+this.backGround.x=100;
+this.backGround.y=75;
+this.content.x=this.backGround.x;
+this.content.y=this.backGround.y;
+for(let i=0;i<9;i++){
+this.backGround.getChildByName("g_"+i).addEventListener("click",()=>this.playCell(i),false);
 }
-return;
+const format=$.n(D.flash$text$TextFormat,"Verdana",12,0x333333,true);
+format.align="center";
+this.info=$.n(D.flash$text$TextField);
+this.info.defaultTextFormat=format;
+this.info.selectable=false;
+this.info.mouseEnabled=false;
+this.info.width=300;
+this.info.height=22;
+this.info.x=8;
+this.info.y=225;
+this.addChild(this.info);
+const titre=$.n(D.flash$text$TextField),grand=$.n(D.flash$text$TextFormat,"Arial Black",20,0xff0094,true);
+grand.align="center";
+titre.defaultTextFormat=grand;
+titre.selectable=false;
+titre.mouseEnabled=false;
+titre.width=300;
+titre.height=32;
+titre.x=8;
+titre.y=28;
+titre.text="TicTacToe";
+this.addChild(titre);
+this.setInfo("En attente de "+this.fxManager.targetPseudo+"...");
+}
+setInfo(texte){
+this.info.text=texte;
+}
+playCell(i){
+if(!this.monTour||this.coups[i]!==undefined){return;}
+this.monTour=false;
+this.fxManager.sendMyShot({x:i%3,y:Math.floor(i/3)});
+}
+makeShotAnim(coup){
+const i=coup.pt.y*3+coup.pt.x,g=this.content.graphics,x=coup.pt.x*40+20,y=coup.pt.y*40+20;
+const moi=coup.itIsMe;
+this.coups[i]=moi;
+g.lineStyle(5,moi?0x0099dd:0xff0094);
+if(moi){
+g.moveTo(x-10,y-10);
+g.lineTo(x+10,y+10);
+g.moveTo(x+10,y-10);
+g.lineTo(x-10,y+10);
+}else{
+g.drawCircle(x,y,11);
+}
+$.n(D.PlopSnd).play(0,0,$.n(D.flash$media$SoundTransform,this.fxManager.camera.quality.actionVolume));
+if(!coup.endGame){return;}
+this.monTour=false;
+this.fini=true;
+const ligne=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]].find(l=>l.every(c=>this.coups[c]===moi));
+if(ligne){
+const a=ligne[0],b=ligne[2];
+g.lineStyle(3,0x333333);
+g.moveTo(a%3*40+20,Math.floor(a/3)*40+20);
+g.lineTo(b%3*40+20,Math.floor(b/3)*40+20);
+}
+this.setInfo(!ligne?"Match nul !":moi?"Gagné !":"Perdu ! "+this.fxManager.targetPseudo+" gagne la partie.");
+}
+setShotMode(r1){
+this.monTour=!!r1;
+this.setInfo(r1?"À toi de jouer !":"Au tour de "+this.fxManager.targetPseudo+"...");
 }
 txtInputBtSendEvt(r1){let r2,r3;
 b71:{r2=null;
@@ -126,6 +207,10 @@ this.win.startDrag();
 return;
 }
 btCloseEvt(r1){let r2;
+if(this.fini){
+this.win.close();
+return;
+}
 r2=this.fxManager.GB.mainApplication.msgPopup.open(({"APP":this.fxManager.camera.getClassByName("PopupMessage"),"TITLE":"Quitter la partie ?"}),({"MSG":"Tu es sur de vouloir quitter la partie ? Cela risque de faire de toi un perdant !!","ACTION":"YESNO"}));
 r2.addEventListener("onEvent",$.m(this,"confirmCloseEvt"),false);
 return;
@@ -268,7 +353,7 @@ b142:{if(r2!=3){break b142;}
 this.GB.mainApplication.msgPopup.open(({"APP":this.camera.getClassByName("PopupMessage"),"TITLE":"Fin du jeu."}),({"MSG":(this.targetPseudo+" à quitté le jeu !"),"ACTION":"OK"}));
 }
 b195:{if(r2!=4){break b195;}
-this.GB.mainApplication.msgPopup.open(({"APP":this.camera.getClassByName("PopupMessage"),"TITLE":"Fin du jeu."}),({"MSG":"Erreur.. Je jeu à rencontré une erreur et doit fermer :/","ACTION":"OK"}));
+this.GB.mainApplication.msgPopup.open(({"APP":this.camera.getClassByName("PopupMessage"),"TITLE":"Fin du jeu."}),({"MSG":"Erreur.. Le jeu a rencontré une erreur et doit fermer :/","ACTION":"OK"}));
 }
 b248:{if(r2!=5){break b248;}
 this.GB.mainApplication.msgPopup.open(({"APP":this.camera.getClassByName("PopupMessage"),"TITLE":"Fin du jeu."}),({"MSG":"Impossible de jouer à la 'TicTacToe' si l'un des deux joueur est en prison !","ACTION":"OK"}));

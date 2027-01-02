@@ -2,6 +2,7 @@ var bsplit = require('buffer-split');
 var zlib = require('zlib');
 var net = require('net');
 var fs = require('fs');
+var path = require('path');
 var playerPosition = require('../position.js');
 var adresses = require('../adresses.js');
 var bannis = require('../bannis.js');
@@ -37,11 +38,20 @@ const consoleRights = {
 
 // Suivi de joueurs par la console, commun aux univers
 const suivi = new Suivi();
+// Fichiers presents sur le site : le jeu demanderait les autres pour rien
+const numeros = (dossier) => fs.readdirSync(path.join(__dirname, '../site-web/data', dossier)).map(Number).filter((n) => n >= 0);
+const packsSmileys = numeros('smiley').filter((n) => n >= 3).sort((a, b) => a - b); // les 3 premiers sont donnes par le jeu
+const fichiersFx = new Set(numeros('fx'));
 
 // Compteurs de la fenetre "Server Stat", dans l'ordre de sa liste
 const STATS = { ARRIVEE: 0, DEPART: 1, TCP: 2, OCTETS_ENVOYES: 3, OCTETS_RECUS: 4, MESSAGES_ENVOYES: 5, MESSAGES_RECUS: 6, INSULTRON: 7, PAR_PID: 8, PAR_UID: 9, CARTE: 10, PAR_PSEUDO: 11 };
 const stats = new Array(12).fill(0);
 
+// Reserves aux administrateurs
+const powerInfoAdmin = {
+    10000: [2, 1, 99999, 5, 5, new SocketMessage()], // pluie d'etoiles
+    10001: [2, 2, 99999, 5, 5, new SocketMessage()] // etoile
+};
 var powerInfo = {
     10002: [2, 3, 99999, 5, 5, new SocketMessage()], //TP
     10003: [2, 4, 0, 5, 5, new SocketMessage()], //Lingettes
@@ -210,9 +220,7 @@ var powerInfo = {
     10232: [35, 232, 0, 5, 5, new SocketMessage()], //Shovel
 
     10259: [37, 259, 0, 5, 5, new SocketMessage()], //Minoria Flag
-    //10245: [37, 345, 0, 5, 5, new SocketMessage()], //PickAxe
     10251: [37, 251, 0, 5, 5, new SocketMessage()], //PickAxe Bag
-    10255: [37, 255, 0, 5, 5, new SocketMessage()], //PickAxe Cube
 
 
     10264: [38, 264, 0, 5, 5, new SocketMessage()],
@@ -399,10 +407,7 @@ var powerInfo = {
     11434: [34, 207, 0, 5, 1, new SocketMessage()],
     11435: [34, 210, 0, 5, 1, new SocketMessage()],
     11581: [35, 229, 0, 5, 1, new SocketMessage()],
-    11584: [37, 254, 0, 5, 1, new SocketMessage()],
     11585: [37, 256, 0, 5, 1, new SocketMessage()],
-    11586: [37, 257, 0, 5, 1, new SocketMessage()],
-    11587: [37, 258, 0, 5, 1, new SocketMessage()],
     11600: [38, 266, 0, 5, 1, new SocketMessage()],
     11611: [42, 282, 0, 5, 1, new SocketMessage()],
     11614: [42, 285, 0, 5, 1, new SocketMessage()],
@@ -513,10 +518,23 @@ class BblCamera {
         }
         return null;
     }
-    // Joueur en jeu (pas en console) avec ce compte
+    // Joueur en jeu (pas en console) avec ce compte, dans n'importe quel univers
     getPlayerByUid(uid) {
         stats[STATS.PAR_UID]++;
-        return Object.values(this.server.userList).find((client) => uid && client.uid == uid && !client.isConsole) || null;
+        return this.server.conf.console.clients().find((client) => uid && client.uid == uid && !client.isConsole) || null;
+    }
+    // Pareil avec le numero de connexion, unique pour tous les univers
+    getPlayerByPid(pid) {
+        stats[STATS.PAR_PID]++;
+        return this.server.conf.console.clients().find((client) => client.pid == pid && !client.isConsole) || null;
+    }
+    /*
+     * Ce membre de la console, mais agissant dans un autre univers : les consoles
+     * sont toutes connectees au premier et doivent pouvoir agir dans les trois.
+     */
+    dansUnivers(serverId) {
+        const serveur = this.server.conf.console.univers[serverId] || this.server;
+        return Object.assign(Object.create(this), { server: serveur, map: serveur.map, serverId: serveur.id, send: this.send.bind(this) });
     }
     // La console ne compte pas comme une presence en jeu
     majEnLigne() {
@@ -543,9 +561,9 @@ class BblCamera {
         for (const octet of octets) p.bitWriteUnsignedInt(8, octet);
         return p;
     }
-    // Les consoles ouvertes de cet univers
+    // Les consoles ouvertes
     consoles() {
-        return Object.values(this.server.userList).filter((client) => client.isConsole);
+        return this.server.conf.console.clients().filter((client) => client.isConsole);
     }
     // Un membre "secret" n'apparait dans la liste du chat qu'a partir du grade regle
     visiblePar(membre) {
@@ -574,27 +592,38 @@ class BblCamera {
         p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
         membre.send(p);
     }
-    // Commandes de la fenetre "DynFx" : des effets pour tout l'univers
+    /*
+     * Commandes de la fenetre "DynFx" : des effets pour tous les joueurs. Le jeu d'origine ne contient plus
+     * les siens ; le texte propose par la fenetre (ACTION=1&MSG=coucou) affiche une alerte.
+     */
     dynFx(texte) {
         const [commande, ...args] = texte.trim().split(/\s+/);
         const nombre = (valeur, defaut, max) => Math.min(max, Math.max(1, parseInt(valeur) || defaut));
-        const joueurs = Object.values(this.server.userList).filter((client) => !client.isConsole && client.mapId in this.map.maps);
+        const joueurs = this.server.conf.console.clients().filter((client) => !client.isConsole && client.mapId in client.map.maps);
+        const alerte = /^(?:ACTION=1&MSG=|message\s)([^]*)/i.exec(texte.trim());
+        if (alerte && alerte[1].trim()) {
+            for (const client of joueurs) client.sendMsg(alerte[1].trim(), { ALERTE: true });
+            return this.consoleInfo(`Alerte affichée chez ${joueurs.length} joueur(s).`);
+        }
         if (commande == 'seisme') {
             const amplitude = nombre(args[0], 10, 50), duree = nombre(args[1], 5, 60);
             const parCarte = {};
-            for (const client of joueurs) parCarte[client.mapId] = client;
+            for (const client of joueurs) parCarte[client.serverId + ':' + client.mapId] = client;
             for (const client of Object.values(parCarte)) client.earthQuake(amplitude, duree);
             return this.consoleInfo(`Séisme de force ${amplitude} pendant ${duree} s sur ${Object.keys(parCarte).length} carte(s).`);
         }
         const couleur = /^#?([0-9a-f]{6})$/i.exec(args[0] || '');
         if (commande == 'brille' && (couleur || args[0] == 'off')) {
             for (const client of joueurs) {
-                client.fxUser[19] = client.writeUserFXChange(19, { loc17: true, id: 1, sid: 19, active: !!couleur, lightEffectColor: couleur ? parseInt(couleur[1], 16) : 0, map: true });
-                if (!couleur) delete client.fxUser[19];
+                client.regleBrillance(!!couleur, couleur ? parseInt(couleur[1], 16) : 0);
             }
             return this.consoleInfo(`Brillance ${couleur ? 'mise à' : 'retirée de'} ${joueurs.length} joueur(s).`);
         }
-        this.consoleInfo('Commandes DynFx : seisme [force] [secondes] - brille RRGGBB - brille off');
+        this.consoleInfo('Commandes DynFx : message [texte] - seisme [force] [secondes] - brille RRGGBB - brille off');
+    }
+    regleBrillance(active, couleur) {
+        const effet = this.writeUserFXChange(19, { loc17: true, id: 1, sid: 19, active, lightEffectColor: couleur, map: true });
+        if (active) this.fxUser[19] = effet;
     }
     // Met un compte en prison, meme hors ligne
     emprisonner(uid, motif, duree) {
@@ -611,14 +640,31 @@ class BblCamera {
             user.teleporterEnPrison();
         }
     }
-    // Depuis une autre planete aussi
     teleporterEnPrison() {
+        this.teleporterDeForce(10, 6);
+    }
+    // Depuis une autre planete aussi
+    teleporterDeForce(mapId, methode = 4) {
         // en plein changement de map : attend la fin du chargement
-        if (!this.mapLoaded) return this.connected && setTimeout(this.teleporterEnPrison.bind(this), 1000);
+        if (!this.mapLoaded) return this.connected && setTimeout(() => this.teleporterDeForce(mapId, methode), 1000);
         const planete = this.transportToPlanete;
-        this.transportToPlanete = 10;
-        this.teleportToMap(1, 10, 0, 6, { ALL: true });
+        this.transportToPlanete = mapId;
+        this.teleportToMap(1, mapId, this.serverId, methode, { ALL: true });
         this.transportToPlanete = planete;
+    }
+    // Le jeu se reconnecte tout seul a l'autre univers, ou le joueur apparait sur cette carte
+    changerUnivers(serverId, mapId = this.mapId) {
+        if (serverId == this.serverId || !this.server.conf.console.univers[serverId]) return;
+        this.server.conf.fury.quitter(this);
+        this.server.conf.nuit.quitter(this);
+        this.data.DESTINATION = mapId;
+        if (mapId in respawn) [this.mainUser.position.x, this.mainUser.position.y] = respawn[mapId];
+        const packet = new SocketMessage(4, 2, { cameraId: this.cameraId.id });
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, mapId);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, serverId);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_FILEID, mapId);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, 4);
+        this.send(packet);
     }
     // Remplace les mots de l'Insultron et previent les consoles. canal : 2 = public, 3 = prive
     filtrerInsultes(text, canal) {
@@ -636,8 +682,8 @@ class BblCamera {
             // meme simplification que le simulateur de la console
             if (lettres) cherche = text.replace(/[éèê]/gi, 'e').replace(/[@à]/gi, 'a').replace(/(.)\1*/gi, '$1').replace(/[\x00-\x2F\x3A-\x40\x5B-\x60\x7b-\xff]+/gi, '');
             if (cherche.search(exp) == -1) continue;
-            for (const client of Object.values(this.server.userList)) {
-                if (!client.isConsole || !this.server.conf.console.autorise(client.grade, 'DROITSVINSULTRON')) continue;
+            for (const client of this.consoles()) {
+                if (!this.server.conf.console.autorise(client.grade, 'DROITSVINSULTRON')) continue;
                 let p = new SocketMessage(6, 9);
                 p.bitWriteUnsignedInt(32, 0);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
@@ -650,6 +696,136 @@ class BblCamera {
             if (censure) text = text.replace(exp, () => remplacement);
         }
         return text;
+    }
+    // Contenu de la carte de ce joueur (ou de cette camera) : decor, personnages et effets
+    envoyerCarte(cameras) {
+        const carte = this.map.maps[this.mapId], infos = this.server.variable.maps[this.mapId];
+        const packet = new SocketMessage(4, 1);
+        for (const id of cameras) packet.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, id);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, 0);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, this.methodeId);
+        packet.bitWriteSignedInt(17, infos[3]);
+        packet.bitWriteSignedInt(17, infos[4]);
+        packet.bitWriteUnsignedInt(5, infos[5]);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_TRANSPORT_ID, infos[2]);
+        packet.bitWriteUnsignedInt(16, infos[6]);
+        for (const client of Object.values(carte.userList)) {
+            if (client.isConsole || client.data.IS_CAMERA) continue;
+            // un joueur ne voit que les occupants de sa maison, la console voit tout le monde
+            const maison = client.data.MAISON_ACTIF, ici = this.data.MAISON_ACTIF;
+            if (maison && !this.isConsole && (!ici || maison.id != ici.id)) continue;
+            if (!this.isConsole && client.data.DONJON != this.data.DONJON) continue; // une autre partie du donjon
+            packet.bitWriteBoolean(true);
+            packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, client.uid);
+            packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, client.pid);
+            packet.bitWriteString(client.pseudo);
+            packet.bitWriteUnsignedInt(3, client.sex);
+            packet.bitWriteUnsignedInt(32, 0);
+            packet.bitWriteBinaryData(client.writePlayerState(new SocketMessage(), true, true, true, client != this));
+        }
+        packet.bitWriteBoolean(false);
+        for (const objet of Object.values(carte.objectList)) {
+            if (Object.keys(objet).length < 2) continue;
+            packet.bitWriteBoolean(true);
+            packet.bitWriteUnsignedInt(GlobalProperties.BIT_FX_ID, objet[0]);
+            packet.bitWriteUnsignedInt(GlobalProperties.BIT_FX_SID, objet[1]);
+            packet.bitWriteBinaryData(objet[2]);
+        }
+        packet.bitWriteBoolean(false);
+        this.send(packet);
+    }
+    /*
+     * Cameras de la console. Chacune filme une carte d'un univers ; la carte recoit alors une "vue"
+     * parmi ses occupants. Deux cameras sur la meme carte partagent la vue : la console distribue
+     * elle-meme les messages a toutes ses cameras concernees.
+     */
+    recevoirCamera(stype, message) {
+        if (stype == 1) {
+            const id = this.prochaineCamera = this.prochaineCamera % 511 + 1;
+            this.cameras[id] = { id, mapId: 0, serverId: 0, prete: false };
+            const p = new SocketMessage(3, 1);
+            p.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, 0);
+            p.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, id);
+            this.send(p);
+            this.deplacerCamera(this.cameras[id], 9, this.serverId);
+            return;
+        }
+        const methode = stype == 5 ? message.bitReadUnsignedInt(GlobalProperties.BIT_METHODE_ID) : 0,
+            camera = this.cameras[message.bitReadUnsignedInt(GlobalProperties.BIT_CAMERA_ID)];
+        if (!camera) return;
+        if (stype == 2) {
+            delete this.cameras[camera.id];
+            this.majVues();
+        } else if (stype == 5) {
+            const mapId = message.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID),
+                serverId = message.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
+            this.deplacerCamera(camera, mapId, serverId, methode);
+        } else if (stype == 6 && message.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID) == camera.mapId) {
+            camera.prete = true;
+            this.majVues();
+            this.vues[camera.serverId + ':' + camera.mapId].envoyerCarte([camera.id]);
+            this.server.reloadUserCount();
+        }
+    }
+    deplacerCamera(camera, mapId, serverId, methode = 0) {
+        if (!(mapId in this.server.variable.maps) || !this.server.conf.console.univers[serverId]) return this.consoleInfo('Cette carte n\'existe pas.');
+        const erreur = camera.mapId == mapId && camera.serverId == serverId ? 1 : 0; // elle y est deja
+        if (!erreur) {
+            Object.assign(camera, { mapId, serverId, prete: false });
+            this.majVues();
+        }
+        const p = new SocketMessage(3, 5);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, camera.id);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, mapId);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, serverId);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_FILEID, mapId);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode);
+        p.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, erreur);
+        this.send(p);
+    }
+    // Une vue sur chaque carte filmee, plus aucune sur les autres
+    majVues() {
+        const filmees = Object.values(this.cameras).filter((camera) => camera.prete);
+        for (const cle in this.vues) {
+            if (filmees.some((camera) => camera.serverId + ':' + camera.mapId == cle)) continue;
+            const vue = this.vues[cle];
+            delete vue.map.maps[vue.mapId].userList[vue.mapPid];
+            delete this.vues[cle];
+        }
+        for (const { mapId, serverId } of filmees) {
+            const cle = serverId + ':' + mapId;
+            if (this.vues[cle]) continue;
+            const vue = this.vues[cle] = Object.assign(this.dansUnivers(serverId), { mapId, methodeId: 0, data: {} });
+            vue.map.createMap(mapId);
+            const carte = vue.map.maps[mapId];
+            vue.mapPid = carte.pid++;
+            carte.userList[vue.mapPid] = vue;
+        }
+    }
+    // Message de moderation sur une carte, ou sur toutes, d'un univers ou des trois
+    annoncerCartes(texte, serverId, partout, mapId) {
+        const { univers, autorise } = this.server.conf.console;
+        if (partout && !autorise(this.grade, 'MSGALLUNI')) return this.consoleInfo('Action refusée : grade insuffisant.');
+        let joueurs = 0;
+        for (const serveur of partout ? univers : [univers[serverId]]) {
+            if (!serveur) continue;
+            for (const id in serveur.map.maps) {
+                if (mapId !== undefined && id != mapId) continue;
+                const p = new SocketMessage(5, 7, { mapId: id, serverId: serveur.id });
+                p.bitWriteBoolean(true); //html
+                p.bitWriteBoolean(true); //modo
+                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
+                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
+                p.bitWriteUnsignedInt(3, this.sex);
+                p.bitWriteString(this.pseudo);
+                p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, serveur.id);
+                p.bitWriteString(texte);
+                p.bitWriteUnsignedInt(3, 0);
+                serveur.map.maps[id].sendAll(p);
+                joueurs += Object.values(serveur.map.maps[id].userList).filter((client) => !client.isConsole).length;
+            }
+        }
+        if (!joueurs) this.consoleInfo('Ton message n\'a été lu par aucun joueur : il n\'y a personne.');
     }
     getUserObjectByUID(param1) {
         let test = this.server.database('SELECT * from users WHERE id = ?', [param1] );
@@ -1013,7 +1189,7 @@ class BblCamera {
         }
     }
     userSmileyEvent(param1) {
-        for (var i = 3; i < 20; i++) {
+        for (const i of this.server.conf.boutique.packs(this.uid)) {
             param1.bitWriteBoolean(true);
             param1.bitWriteUnsignedInt(8, 0);
             param1.bitWriteUnsignedInt(GlobalProperties.BIT_SMILEY_PACK_ID, i);
@@ -1075,7 +1251,7 @@ class BblCamera {
         var packet = new SocketMessage(3, 5); //setmap
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, camera_id);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, map_id);
-        packet.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, 0);
+        packet.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, this.serverId);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_FILEID, map_id);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode_id);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, errorId);
@@ -1086,6 +1262,47 @@ class BblCamera {
     }
     getManoirMap() {
         return [491, 492, 493, 494, 495, 496];
+    }
+    // Monstres et jeton d'une salle du manoir. Le jeu les place quand la carte s'affiche : a envoyer avant elle
+    entrerManoir(mapId) {
+        const visite = this.data.VISITE_MANOIR = this.data.VISITE_MANOIR || { salles: new Set(), jetons: 0 };
+        const nouvelle = !visite.salles.has(mapId);
+        visite.salles.add(mapId);
+        visite.derniere = mapId;
+        visite.monstres = nouvelle ? 3 + Math.floor(Math.random() * 4) : 0;
+        visite.jeton = nouvelle && Math.random() < 0.7;
+        let p = this.getChannel(4);
+        p.bitWriteUnsignedInt(4, 1);
+        for (let id = 1; id <= visite.monstres; id++) {
+            p.bitWriteBoolean(true);
+            p.bitWriteUnsignedInt(16, id);
+        }
+        p.bitWriteBoolean(false);
+        p.bitWriteUnsignedInt(16, visite.jeton ? mapId : 0);
+        this.send(p);
+    }
+    // 1 : jeton attrape, 2 : monstre touche. Le jeu n'envoie pas le bon numero de monstre, on les compte
+    recevoirManoir(message) {
+        const visite = this.data.VISITE_MANOIR, action = message.bitReadUnsignedInt(5);
+        if (!visite) return;
+        if (action == 1 && visite.jeton) {
+            visite.jeton = false;
+            this.server.conf.jetons.ajouter(this.uid, 'manoir', 1);
+        } else if (action == 2 && visite.monstres > 0 && !(Date.now() - visite.tir < 300)) {
+            visite.tir = Date.now();
+            visite.monstres--;
+            visite.jetons++;
+        }
+    }
+    // Sortie par la derniere salle : les monstres touches rapportent chacun un jeton
+    sortirManoir() {
+        const visite = this.data.VISITE_MANOIR;
+        if (!visite || visite.derniere != 496 || !visite.jetons) return;
+        this.server.conf.jetons.ajouter(this.uid, 'manoir', visite.jetons);
+        let p = this.getChannel(4);
+        p.bitWriteUnsignedInt(4, 2);
+        p.bitWriteUnsignedInt(10, visite.jetons);
+        this.send(p);
     }
     getDonjonMap() {
         return [499,];
@@ -1124,6 +1341,7 @@ class BblCamera {
         }
         if (this.getManoirMap().includes(this.mapId)) {
             delete this.data.MANOIR;
+            delete this.data.VISITE_MANOIR;
             this.clearSkin();
             this.teleportToMap(1, 490, this.serverId, 13);
             return;
@@ -1219,14 +1437,13 @@ class BblCamera {
                     text = loc5.bitReadString();
                 let p = new SocketMessage(6, 1);
                 p.bitWriteUnsignedInt(16, pid);
-                for (var i in this.server.userList) {
-                    let user = this.server.userList[i];
+                for (const user of droits.clients()) {
                     if (user.pseudo.toUpperCase().includes(text.toUpperCase()) && !user.isConsole) {
                         p.bitWriteBoolean(true);
                         p.bitWriteString(user.pseudo);
                         p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, user.pid);
                         p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, user.uid);
-                        p.bitWriteUnsignedInt(32, 0);
+                        p.bitWriteUnsignedInt(32, suivi.voitIp(this, user) ? user.ip : 0);
                     }
                 }
                 p.bitWriteBoolean(false);
@@ -1234,21 +1451,8 @@ class BblCamera {
             } else if (stype == 2) {
                 let active = loc5.bitReadBoolean(),
                     color = loc5.bitReadUnsignedInt(24);
-                let data = {
-                    loc17: true,
-                    id: 1,
-                    sid: 19,
-                    active: active,
-                    lightEffectColor: color,
-                    map: true
-                };
-                for (var id in this.server.userList) {
-                    let client = this.server.userList[id];
-                    if (client.pseudo == this.pseudo && !client.isConsole) {
-                        let fx_save = client.writeUserFXChange(19, data);
-                        client.fxUser[19] = fx_save;
-                    }
-                }
+                const moi = this.getPlayerByUid(this.uid);
+                if (moi && moi.mapId in moi.map.maps) moi.regleBrillance(active, color);
             } else if (stype == 3) {
                 let pid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID),
                     jsp = loc5.bitReadBoolean(),
@@ -1276,7 +1480,7 @@ class BblCamera {
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString();
-                let user = this.getUserByPid(pid);
+                let user = this.getPlayerByPid(pid);
                 if (droits.sanction(this.grade, 'lvlmp', text) === null) return this.consoleInfo('Message refusé : grade insuffisant pour ce motif.');
                 if (user) {
                     let p2 = new SocketMessage(1, 5);
@@ -1293,7 +1497,7 @@ class BblCamera {
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString();
-                let user = this.getUserByPid(pid);
+                let user = this.getPlayerByPid(pid);
                 if (user) {
                     if (user.grade >= this.grade || droits.sanction(this.grade, 'lvlkick', text) === null) return this.consoleInfo(`Kick de ${user.pseudo} refusé : grade insuffisant.`);
                     if (user.uid) droits.addCasier(user.uid, 'KICK', text, this.pseudo);
@@ -1324,55 +1528,25 @@ class BblCamera {
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString(),
                     all_uni = loc5.bitReadBoolean();
-                if (!this.map.maps[mapId]) return this.consoleInfo('Message non envoyé : personne sur cette carte.');
-                this.mapId = mapId;
-                this.serverId = serverId;
-                let p = new SocketMessage(5, 7, this);
-                p.bitWriteBoolean(true); //html
-                p.bitWriteBoolean(true); //modo
-                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                p.bitWriteUnsignedInt(3, this.sex);
-                p.bitWriteString(this.pseudo);
-                p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, serverId);
-                p.bitWriteString(text);
-                p.bitWriteUnsignedInt(3, 0);
-                this.map.maps[mapId].sendAll(p);
+                this.annoncerCartes(text, serverId, all_uni, mapId);
             } else if (stype == 10) {
                 let serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     jsp = loc5.bitReadBoolean(),
                     text = loc5.bitReadString(),
                     all_uni = loc5.bitReadBoolean();
-                if (all_uni && !droits.autorise(this.grade, 'MSGALLUNI')) return this.consoleInfo('Action refusée : grade insuffisant.');
-                this.serverId = serverId;
-                let p;
-                for (var client in this.server.userList) {
-                    let player = this.server.userList[client];
-                    p = new SocketMessage(5, 7, player);
-                    p.bitWriteBoolean(true); //html
-                    p.bitWriteBoolean(true); //modo
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                    p.bitWriteUnsignedInt(3, this.sex);
-                    p.bitWriteString(this.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, serverId);
-                    p.bitWriteString(text);
-                    p.bitWriteUnsignedInt(3, 0);
-                    player.send(p);
-                }
+                this.annoncerCartes(text, serverId, all_uni);
             } else if (stype == 11) {
                 let pid = loc5.bitReadUnsignedInt(16),
                     pid2 = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_PID),
                     server = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
-                let user = this.getUserByPid(pid2);
+                let user = this.getPlayerByPid(pid2);
                 if (user) {
-                 //   if (!user.uid) {  user.sendError("");  return;  } //Patch here
                     let p = new SocketMessage(6, 8);
                     p.bitWriteUnsignedInt(16, pid);
                     p.bitWriteString(user.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, 0);
+                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, user.pid);
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, user.uid);
-                    p.bitWriteUnsignedInt(32, 0);
+                    p.bitWriteUnsignedInt(32, suivi.voitIp(this, user) ? user.ip : 0);
                     this.send(p);
                 }
             } else if (stype == 12) {
@@ -1384,7 +1558,7 @@ class BblCamera {
                 droits.addCasier(uid, 'LIBERE', motif, this.pseudo);
                 this.server.database('UPDATE chat SET xp_expire = 0 WHERE login = ?', [target.login]);
                 if (user) {
-                    if (user.mapId == 10) user.teleportToMap(1, 9, 0, 4, { ALL: 1 });
+                    if (user.mapId == 10) user.teleporterDeForce(9);
                 } else {
                     this.server.database('UPDATE chat SET mapId = 9, posX = ?, posY = ? WHERE login = ? AND mapId = 10', [respawn[9][0], respawn[9][1], target.login]);
                 }
@@ -1393,10 +1567,12 @@ class BblCamera {
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     mapId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID),
                     server = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
-                let user = this.getUserByPid(pid);
+                let user = this.getPlayerByPid(pid);
                 if (user) {
                     if (!droits.autorise(this.grade, user.uid == this.uid ? 'DROITSTELEPORTS' : 'DROITSTELEPORTO')) return this.consoleInfo('Action refusée : grade insuffisant.');
-                    user.teleportToMap(1, mapId, server, 4);
+                    if (user.mapId == 10) return this.consoleInfo(`${user.pseudo} est en prison : libère-le depuis son casier judiciaire.`);
+                    if (server == user.serverId) user.teleporterDeForce(mapId);
+                    else if (mapId in this.server.variable.maps) user.changerUnivers(server, mapId);
                 }
             } else if (stype == 16) { // arrete ou redemarre le serveur
                 let motif = loc5.bitReadString(),
@@ -1441,8 +1617,9 @@ class BblCamera {
                 let mapId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID),
                     serverId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID),
                     bbl = loc5.bitReadUnsignedInt(16);
-                if (!this.map.maps[mapId]) return this.consoleInfo('Cadeau non posé : personne sur cette carte.');
-                this.createKdo(bbl, 1, false, mapId);
+                const la = this.dansUnivers(serverId);
+                if (!la.map.maps[mapId]) return this.consoleInfo('Cadeau non posé : personne sur cette carte.');
+                la.createKdo(bbl, 1, false, mapId);
             } else if (stype == 21) {
                 if (this.grade >= 800) {
                     let mapId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID),
@@ -1450,7 +1627,8 @@ class BblCamera {
                         osef = loc5.bitReadUnsignedInt(2),
                         fx_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_FX_ID),
                         fx_sid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_FX_SID),
-                        map = this.map.maps[mapId];
+                        la = this.dansUnivers(serverId),
+                        map = la.map.maps[mapId];
                     if (!map) return;
                     if (osef == 1) {
                         let fxSid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_FX_SID);
@@ -1458,7 +1636,7 @@ class BblCamera {
                             // l'effet tel qu'il a ete pose : la fenetre MultiMedia se trompe de numero en l'enlevant
                             [fx_id, fx_sid] = map.objectList[map.data.CONSOLE_FX[fxSid]][3];
                             map.delete(map.data.CONSOLE_FX[fxSid]);
-                            let id = this.writeMapFXChange({
+                            let id = la.writeMapFXChange({
                                 id: 5,
                                 sid: fxSid,
                                 active: false,
@@ -1487,17 +1665,18 @@ class BblCamera {
                                 map: true,
                                 close: 1
                             },
-                            id = this.writeMapFXChange(n_data, mapId);
+                            id = la.writeMapFXChange(n_data, mapId);
                         if (!map.data.CONSOLE_FX) map.data.CONSOLE_FX = {};
                         map.data.CONSOLE_FX[obj_id] = id;
                         if (hasDuration) {
-                            setTimeout(function() {
+                            setTimeout(() => {
+                                if (!(obj_id in map.data.CONSOLE_FX)) return; // deja enleve a la main
                                 map.delete(id);
                                 n_data.active = false;
-                                id = this.writeMapFXChange(n_data, mapId);
+                                id = la.writeMapFXChange(n_data, mapId);
                                 map.delete(id);
                                 delete map.data.CONSOLE_FX[obj_id];
-                            }.bind(this), Math.min(duration * 1000, 0x7fffffff));
+                            }, Math.min(duration * 1000, 0x7fffffff));
                         }
                     }
                 }
@@ -1547,7 +1726,7 @@ class BblCamera {
                     user.send(p);
                 }
             }
-        } else if (type == 5 && this.isConsole && (stype == 1 || stype == 2)) { // suivi d'un joueur
+        } else if (type == 5 && (stype == 1 || stype == 2)) { // suivi d'un joueur par la console, ou d'un ami par le jeu
             const cible = {
                 ip: loc5.bitReadUnsignedInt(32),
                 uid: loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
@@ -1555,6 +1734,7 @@ class BblCamera {
                 carte: loc5.bitReadBoolean(),
                 messages: loc5.bitReadBoolean()
             };
+            if (!this.isConsole && (!this.uid || cible.ip || cible.pid || !this.server.conf.amis.sontAmis(this.uid, cible.uid))) return;
             if (stype == 1) suivi.ajouter(this, cible, this.server.conf.console.clients());
             else suivi.retirer(this, cible);
         } else if (type == 12 && this.isConsole) {
@@ -1594,16 +1774,16 @@ class BblCamera {
                 }
                 this.send(p);
             }
+        } else if (type == 3 && this.isConsole) {
+            this.recevoirCamera(stype, loc5);
         } else if (type == 3) {
             if (stype == 1) {
                 let cameraId = loc5.bitReadUnsignedInt(GlobalProperties.BIT_CAMERA_ID),
                     p = new SocketMessage(3, 1);
                 let camera = new Camera(this.cameraList.count, 9);
-                if (!this.isConsole) {
-                    this.data.IS_CAMERA = true;
-                    this.data.mapList = [13, 37, 9, 16, 6, 32];
-                    this.cameraList.clear();
-                }
+                this.data.IS_CAMERA = true;
+                this.data.mapList = [13, 37, 9, 16, 6, 32];
+                this.cameraList.clear();
                 this.cameraList.push(camera);
                 this.cameraList.update();
                 //this.cameraList.selected = camera.id;
@@ -1614,7 +1794,7 @@ class BblCamera {
                 p = new SocketMessage(3, 5);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, camera.id);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, camera.mapId);
-                p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, 0);
+                p.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, this.serverId);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, camera.mapId);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, 0);
                 p.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, error);
@@ -1622,8 +1802,8 @@ class BblCamera {
                 this.server.reloadUserCount();
             } else if (stype == 3) {
                 if (this.firstmap && !this.isConsole && this.uid > 0) {
-                    let test_u = this.getUserByUid(this.uid);
-                    if (test_u && !test_u.isConsole) test_u.sendError("Tu ne peux pas te connecter plusieurs fois sur un même compte");
+                    let test_u = this.getPlayerByUid(this.uid);
+                    if (test_u && test_u != this) test_u.sendError("Tu ne peux pas te connecter plusieurs fois sur un même compte");
                 }
                 if (config.allowTouriste == "false") {
                     if (this.isTouriste) {
@@ -1650,46 +1830,25 @@ class BblCamera {
                 packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, this.mapId);
                 packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_FILEID, this.mapId);
                 this.userSmileyEvent(packet);
-                packet.bitWriteBoolean(false);
-                packet.bitWriteBoolean(false);
+                this.server.conf.amis.ecrireListes(packet, this.uid);
                 if (!this.isTouriste) {
-                    if (this.grade >= 800) {
-                        powerInfo[10000] = [2, 1, 99999, 5, 5, new SocketMessage()];
-                        powerInfo[10001] = [2, 2, 99999, 5, 5, new SocketMessage()];
-                        
-                    }
-                    for (var i in powerInfo) { //Object to all user 
+                    const recus = this.grade >= 800 ? { ...powerInfo, ...powerInfoAdmin } : powerInfo;
+                    for (var i in recus) { // le reste vient du sac
+                        if (!fichiersFx.has(recus[i][0]) || !this.server.conf.pouvoirs.offert(this.uid, i)) continue;
                         packet = this.userObjectEvent(packet, {
                             type: 0,
                             id: i,
-                            fxFileId: powerInfo[i][0],
-                            objectId: powerInfo[i][1],
+                            fxFileId: recus[i][0],
+                            objectId: recus[i][1],
                             count: 999,
-                            expire: powerInfo[i][2],
-                            visibility: powerInfo[i][3],
-                            genre: powerInfo[i][4],
-                            data: powerInfo[i][5]
+                            expire: recus[i][2],
+                            visibility: recus[i][3],
+                            genre: recus[i][4],
+                            data: recus[i][5]
                         });
                     }
                     for (const objet of this.server.conf.monstres.objets(this.uid)) packet = this.userObjectEvent(packet, objet);
-                    /*
-                                        let object = this.query(`SELECT * FROM object WHERE login = '${this.login}'`);
-                                        this.pouvoirs = {};
-                                        for (let i in object) {
-                                            let pouvoir = object[i];
-                                            this.pouvoirs[pouvoir.ObjectId] = pouvoir;
-                                            packet = this.userObjectEvent(packet, {
-                                                type: 0,
-                                                id: pouvoir.ObjectId,
-                                                fxFileId: pouvoir.fx,
-                                                objectId: pouvoir.fxsid,
-                                                count: pouvoir.count,
-                                                expire: pouvoir.expire,
-                                                visibility: pouvoir.visibility,
-                                                genre: pouvoir.type,
-                                                data: new SocketMessage()
-                                            });
-                                        }*/
+                    this.server.conf.boutique.sac.ecrire(this, packet);
                 }
                 packet.bitWriteBoolean(false);
                 this.send(packet);
@@ -1710,6 +1869,7 @@ class BblCamera {
                 \nDévelopper : <font color=\'#bf0202\'>GregVido, Undi, Xcoder, .ca staff, DaeM0nS</font>`);				
                 this.send(packet);
                 this.connected = true;
+                this.server.conf.amis.rappelerDemandes(this);
             } else if (stype == 5) { // ici a vérifier pour les skin
                 var methode_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_METHODE_ID);
                 var camera_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_CAMERA_ID);
@@ -1724,8 +1884,10 @@ class BblCamera {
                 var camera_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_CAMERA_ID);
                 var map_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_MAP_ID);
                 this.cameraList.setMapId(camera_id, map_id);
+                if (this.mapLoaded) this.map.leaveMap(this.mapId, this); // sinon il resterait sur la carte precedente
                 this.mapLoaded = true;
                 this.mapId = map_id;
+                delete this.data.DESTINATION;
                 this.map.joinMap(map_id, this);
                 if (this.data.IS_CAMERA) {
                     if (this.data.mapList.includes(map_id)) {
@@ -1749,8 +1911,10 @@ class BblCamera {
                 }
                 if ([448, 449, 450, 451, 452, 453, 454, 455].includes(map_id)) {
                     if (!this.data.PYRAMIDE) {
-                        this.data.PYRAMIDE = [this.mainUser.skinId, 0, GlobalProperties.getServerTime()[0]];
+                        // [skin, cartes ou un jeton a ete pris, heure de depart, cartes visitees]
+                        this.data.PYRAMIDE = [this.mainUser.skinId, new Set(), GlobalProperties.getServerTime()[0], new Set()];
                     }
+                    this.data.PYRAMIDE[3].add(map_id);
                     this.reloadSkin(547);
                     let p = new SocketMessage();
                     p.bitWriteUnsignedInt(3, 1);
@@ -1775,17 +1939,24 @@ class BblCamera {
                     packet.bitWriteBinaryData(packet2);
                     this.parsedEventMessage(6, 8, packet)
                     this.data.MANOIR = [1];
+                    this.entrerManoir(map_id);
                 } else if (this.data.MANOIR) {
+                    if (map_id == 129) this.sortirManoir();
                     delete this.data.MANOIR;
+                    delete this.data.VISITE_MANOIR;
                     this.clearSkin();
                 }
                 if (map_id == 456 && this.data.PYRAMIDE) {
                     this.reloadSkin(this.data.PYRAMIDE[0]);
+                    // jetons en plus de ceux ramasses : un de moins toutes les 20 secondes
+                    const duree = GlobalProperties.getServerTime()[0] - this.data.PYRAMIDE[2],
+                        prime = this.data.PYRAMIDE[3].size >= 4 && duree >= 20 ? Math.max(1, 15 - Math.floor(duree / 20)) : 0;
+                    this.server.conf.jetons.ajouter(this.uid, 'pyramide', prime);
                     let p = new SocketMessage();
                     p.bitWriteUnsignedInt(3, 0);
                     p.bitWriteBoolean(true);
-                    p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0] - this.data.PYRAMIDE[2]);
-                    p.bitWriteUnsignedInt(16, this.data.PYRAMIDE[1]);
+                    p.bitWriteUnsignedInt(32, duree);
+                    p.bitWriteUnsignedInt(16, prime);
                     this.writeUserFXChange(9, {
                         loc17: true,
                         id: 8,
@@ -1796,48 +1967,13 @@ class BblCamera {
                     });
                     delete this.data.PYRAMIDE;
                 }
-                packet = new SocketMessage(4, 1);
-                let camera = this.cameraList.getCameraByMap(this.mapId);
-                for (var i in camera) packet.bitWriteUnsignedInt(GlobalProperties.BIT_CAMERA_ID, camera[i]);
-                packet.bitWriteUnsignedInt(GlobalProperties.BIT_ERROR_ID, 0);
-                packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, this.methodeId);
-                packet.bitWriteSignedInt(17, this.server.variable.maps[this.mapId][3]);
-                packet.bitWriteSignedInt(17, this.server.variable.maps[this.mapId][4]);
-                packet.bitWriteUnsignedInt(5, this.server.variable.maps[this.mapId][5]);
-                packet.bitWriteUnsignedInt(GlobalProperties.BIT_TRANSPORT_ID, this.server.variable.maps[this.mapId][2]);
-                packet.bitWriteUnsignedInt(16, this.server.variable.maps[this.mapId][6]);
-                for (var client in this.map.maps[map_id].userList) {
-                    client = this.map.maps[map_id].userList[client];
-                    if (!client.isConsole && !client.data.IS_CAMERA) {
-                        let loc1 = true;
-                        if (client.data.MAISON_ACTIF) {
-                            if (client.data.MAISON_ACTIF.id != this.data.MAISON_ACTIF.id) loc1 = false;
-                        }
-                        if (loc1) {
-                            packet.bitWriteBoolean(true);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, client.uid);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, client.pid);
-                            packet.bitWriteString(client.pseudo);
-                            packet.bitWriteUnsignedInt(3, client.sex);
-                            packet.bitWriteUnsignedInt(32, 0);
-                            var p = new SocketMessage();
-                            p = client.writePlayerState(p, true, true, true, !(client == this));
-                            packet.bitWriteBinaryData(p)
-                        }
-                    }
-                }
-                packet.bitWriteBoolean(false);
-                for (var i in this.map.maps[map_id].objectList) {
-                    var obj = this.map.maps[map_id].objectList[i];
-                    if (Object.keys(obj).length >= 2) {
-                        packet.bitWriteBoolean(true);
-                        packet.bitWriteUnsignedInt(GlobalProperties.BIT_FX_ID, obj[0]);
-                        packet.bitWriteUnsignedInt(GlobalProperties.BIT_FX_SID, obj[1]);
-                        packet.bitWriteBinaryData(obj[2]);
-                    }
-                }
-                packet.bitWriteBoolean(false);
-                this.send(packet);
+                this.server.conf.donjon.arriver(this, map_id);
+                this.server.conf.mysthoria.arreter(this);
+                this.server.conf.fury.arriver(this);
+                this.server.conf.nuit.arriver(this);
+                this.server.conf.courrier.arriver(this);
+                this.server.conf.objets.arriver(this);
+                this.envoyerCarte(this.cameraList.getCameraByMap(this.mapId));
                 this.methodeId = 0;
                 suivi.carte(this, this.firstmap);
                 if (this.firstmap) {
@@ -1933,7 +2069,7 @@ class BblLogged extends BblCamera {
             packet.bitWriteBoolean(data.HTML ? data.HTML : false); //html
         packet.bitWriteBoolean(data.ALERTE ? data.ALERTE : false); //alerte
         packet.bitWriteString(text);
-        data.ALL ? this.map.maps[this.mapId].sendAll(packet) : this.send(packet);
+        data.ALL ? this.map.maps[this.mapId].sendAll(packet, null, this) : this.send(packet);
         
         
     }
@@ -1944,7 +2080,7 @@ class BblLogged extends BblCamera {
         packet = this.writePlayerState(packet, position, true, false);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, methode);
         if (this.map.maps != null && this.map.maps[this.mapId] != null) {
-            this.map.maps[this.mapId].sendAll(packet);
+            this.map.maps[this.mapId].sendAll(packet, null, this);
         }
     }
     rewriteUser() {
@@ -1959,7 +2095,7 @@ class BblLogged extends BblCamera {
             var packet = new SocketMessage(5, 5, this);
             packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid)
             packet.bitWriteBoolean(activ)
-            this.map.maps[this.mapId].sendAll(packet);
+            this.map.maps[this.mapId].sendAll(packet, null, this);
             this.mainUser.dodo = activ;
         }
         if (!activ) {
@@ -2118,6 +2254,10 @@ class BblLogged extends BblCamera {
                 }.bind(this), 10 * 1000);
     }
     parsedEventMessage(type, stype, loc5) {
+        if (type == 6 && stype == 8) this.server.conf.pouvoirs.utiliser(this, loc5, () => this.traiterMessage(type, stype, loc5));
+        else this.traiterMessage(type, stype, loc5);
+    }
+    traiterMessage(type, stype, loc5) {
      //   if (!user.uid) {  return; } 
         super.parsedEventMessage(type, stype, loc5);
         var packet;
@@ -2128,6 +2268,7 @@ class BblLogged extends BblCamera {
                     458: 458,
                     459: 459,
                     472: 472,
+                    473: 473,
                     497: 497,
                     503: 503,
                     507: 507,
@@ -2972,8 +3113,11 @@ class BblLogged extends BblCamera {
                 this.send(p);
                 if (this.grade >= 200) {
                     this.server.console[this.pid] = this;
-                    this.server.addClient(this);
                     this.isConsole = true;
+                    this.server.addClient(this);
+                    this.cameras = {};
+                    this.vues = {};
+                    this.prochaineCamera = 0;
                     this.reglerSecret(grade1, grade2);
                     this.server.conf.console.addConnexion(this.uid, this.pseudo, this.ip, true);
                     this.sendDroits();
@@ -3084,6 +3228,14 @@ class BblLogged extends BblCamera {
                     data = loc5.bitReadBinaryData();
                 }
                 var skinAction = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SKIN_ACTION);
+                if (activ && skinAction == 1) { // l'action coute un objet : le jeu attend le nombre qui reste
+                    const reste = this.server.conf.objets.depenserAction(this, fxSid);
+                    if (reste === null) return;
+                    if (reste) {
+                        hasData = true;
+                        data = reste;
+                    }
+                }
                 let fx_data = {
                         loc17: true,
                         id: 5,
@@ -3107,9 +3259,7 @@ class BblLogged extends BblCamera {
                 if (!activ) delete this.fxUser[1000 + fxSid];
             } 
             
-            if (stype == 9) { //Revert back to old skin night wars
-                
-            }
+            if (stype == 9) this.server.conf.nuit.guerir(this, loc5); //Revert back to old skin night wars
             
             
             else if (stype ==10){
@@ -3189,21 +3339,28 @@ class BblLogged extends BblCamera {
                 }
             } else if (stype == 8) {
                 if (this.mapId == 10) return;
-                if (this.data.MANOIR || this.data.PYRAMIDE) return;
+                if (this.data.MANOIR || this.data.PYRAMIDE || this.data.DONJON) return;
                 if (this.data.CAN_USE_POWER) {
                     this.data.CAN_USE_POWER = true;
                 } else {
                     return;
                 }
 
-                let reload_pouvoir = false,
-                    objectId = loc5.bitReadUnsignedInt(32),
+                let objectId = loc5.bitReadUnsignedInt(32),
                     hasData = loc5.bitReadBoolean(),
                     binaryData = null;
 
-                //if(!(objectId in this.pouvoirs) || this.pouvoirs[objectId].count <= 0) return;
                 if (hasData) binaryData = loc5.bitReadBinaryData();
                 
+                if (objectId == 10342 || objectId == 10304) { // journal du heros et blibli esprit
+                    if (hasData) this.server.conf.donjon[objectId == 10342 ? 'journal' : 'appelerBlibli'](this, binaryData);
+                    return;
+                }
+                if (this.server.conf.objets.utiliser(this, objectId, binaryData, loc5)) return;
+                if (this.server.conf.mysthoria.OBJETS.includes(objectId)) {
+                    if (hasData) this.server.conf.mysthoria.utiliser(this, objectId, binaryData);
+                    return;
+                }
                 if (estMonstre(objectId)) {
                     if (hasData) this.server.conf.monstres.utiliser(this, objectId, binaryData.bitReadUnsignedInt(2));
                     return; // les pouvoirs inconnus sont traites plus bas
@@ -3246,7 +3403,7 @@ class BblLogged extends BblCamera {
                     if (!([55, 446, 264, 251, 252, 253, 254, 255, 256].includes(tpId))) {
                         let camera = this.cameraList.getCameraByMap(this.mapId);
                         for (var i in camera) this.teleportToMap(camera[i], tpId, this.serverId, 4);
-                        reload_pouvoir = true;
+                        if (!this.mapLoaded && this.usage) this.usage.actif = true; // il est parti : le teleporteur est depense
                     }
                 }
             }
@@ -3427,12 +3584,11 @@ class BblLogged extends BblCamera {
                         }
                     }
                 } 
-				let shieldnb = 0; //fix shield mais l'enlever n'enlevera pas l'invulnérabilité
 				if (objectId == 10008) {
                     if (hasData) {
                         const activ = binaryData.bitReadBoolean();
                         var p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 8));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let fx_save = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -3442,10 +3598,8 @@ class BblLogged extends BblCamera {
                             data: [2, 8, p],
                             map: true
                         });
-						shieldnb = shieldnb + 1;
-                        if (shieldnb % 2 == 0) {
-							this.data.SHIELD = false;
-                            if (this.data.SHIELD) delete this.data.SHIELD;
+                        if (!activ) {
+                            delete this.data.SHIELD;
                             delete this.fxUser[objectId];
                         } else {
                             this.data.SHIELD = true;
@@ -3457,7 +3611,7 @@ class BblLogged extends BblCamera {
                     if (hasData) {
                         let activ = binaryData.bitReadBoolean();
                         var p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 9));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let fx_save = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -3515,7 +3669,7 @@ class BblLogged extends BblCamera {
                     if (hasData) {
                         const activ = binaryData.bitReadBoolean();
                         var p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 11));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let fx_save = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -3631,7 +3785,7 @@ class BblLogged extends BblCamera {
                     if (hasData) {
                         const activ = binaryData.bitReadBoolean();
                         let p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 19));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let fx_save = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -4048,113 +4202,27 @@ class BblLogged extends BblCamera {
                         if (activ) this.fxUser[objectId] = data;
                         else delete this.fxUser[objectId];
                     }
-                } else if (objectId == 10094) {
+                } else if (objectId == 10094 || objectId == 10035) { // tank et buggy
                     if (hasData) {
-                        let oldId = this.mainUser.skinId; 
-                        if(this.mainUser.skinId != 357) {
-                            this.reloadSkin(357);
-                        }  else if (this.mainUser.skinId == 357) {
-                            this.reloadSkin(oldId);
+                        const activ = binaryData.bitReadBoolean();
+                        const skin = objectId == 10094 ? 357 : 234;
+                        if (activ && !this.data.VEHICULE) {
+                            this.data.VEHICULE = this.mainUser.skinId;
+                            this.reloadSkin(skin);
+                        } else if (!activ && this.data.VEHICULE) {
+                            if (this.mainUser.skinId == skin) this.reloadSkin(this.data.VEHICULE);
+                            delete this.data.VEHICULE;
                         }
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
+                        const data = this.writeUserFXChange(objectId, {
                             loc17: true,
                             id: 6,
                             sid: objectId,
                             active: activ,
-                            data: [9, objectId - 10000, p],
+                            data: [9, objectId - 10000, new SocketMessage()],
                             map: true
                         });
                         data.push(0);
                         if (activ) this.fxUser[objectId] = data;
-                            else delete this.fxUser[objectId];
-                    }
-                } else if (objectId == 10035) {
-                    if (hasData) {
-                        let oldId = this.mainUser.skinId; 
-                        if(this.mainUser.skinId != 234) {
-                            this.reloadSkin(234);
-                        } else if (this.mainUser.skinId == 234) {
-                            this.reloadSkin(oldId);
-                        }
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [9, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ)this.fxUser[objectId] = data;
-                            delete this.fxUser[objectId];
-                    }
-                } else if (objectId == 10245) {
-                    if (hasData) {
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [37, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ) this.fxUser[objectId] = data;
-                        else delete this.fxUser[objectId];
-                    }
-                } else if (objectId == 10251) {
-                    if (hasData) {
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [37, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ) this.fxUser[objectId] = data;
-                        else delete this.fxUser[objectId];
-                    }
-                } else if (objectId == 10255) {
-                    if (hasData) {
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [37, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ) this.fxUser[objectId] = data;
-                        else delete this.fxUser[objectId];
-                    }
-                } else if (objectId == 10259) {
-                    if (hasData) {
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [37, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ) this.fxUser[objectId] = data;
-                        else delete this.fxUser[objectId];
                     }
                 } else if ([10262].includes(objectId)) {
                     if (hasData) {
@@ -4516,7 +4584,7 @@ class BblLogged extends BblCamera {
                     if (hasData) {
                         const activ = binaryData.bitReadBoolean();
                         var p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 134));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let fx_save = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -4756,8 +4824,8 @@ class BblLogged extends BblCamera {
                         map.delete(id);
                     }.bind(this), 5 * 60 * 1000);
                 } else if (objectId == 10082) {
-                    if (!this.data.FAUX_CADEAU || this.grade >= 800) {
-                        this.data.FAUX_CADEAU = "issou";
+                    if (!(this.data.FAUX_CADEAU > Date.now())) {
+                        this.data.FAUX_CADEAU = Date.now() + 5000;
                         this.createKdo(0, 3);
                     }
                 } else if (objectId == 10297) {
@@ -4836,457 +4904,6 @@ class BblLogged extends BblCamera {
                             map.delete(this.data.NUAGE[2]);
                             delete this.data.NUAGE;
                         }
-                    }
-                }else if (objectId == 10102) {
-                    if (hasData) {
-                        let arrosed = binaryData.bitReadBoolean(),
-                            posX = binaryData.bitReadSignedInt(16),
-                            posY = binaryData.bitReadSignedInt(16),
-                            surfacebody = binaryData.bitReadUnsignedInt(8),
-                            name = binaryData.bitReadString(),
-                            colorModel = binaryData.bitReadUnsignedInt(5),
-                            map = this.map.maps[this.mapId],
-                            time = parseInt(GlobalProperties.getServerTime()[0]) + 70 * 60 * 1000;
-                        let p = new SocketMessage();
-                        p.bitWriteBoolean(arrosed);
-                        p.bitWriteSignedInt(16, posX);
-                        p.bitWriteSignedInt(16, posY);
-                        p.bitWriteUnsignedInt(8, surfacebody);
-                        p.bitWriteString(name);
-                        p.bitWriteUnsignedInt(5, colorModel);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(32, time);
-                        let obj_id = map.objectPid;
-                        let data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [19, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            },
-                            id = this.writeMapFXChange(data);
-                        if (!map.data.FLOWER) map.data.FLOWER = {};
-                        map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                        setTimeout(function() {
-                            map.delete(id);
-                            data.active = false;
-                            id = this.writeMapFXChange(data);
-                            map.delete(id);
-                            p = new SocketMessage();
-                            p.bitWriteBoolean(arrosed);
-                            p.bitWriteSignedInt(16, posX);
-                            p.bitWriteSignedInt(16, posY);
-                            p.bitWriteUnsignedInt(8, surfacebody);
-                            p.bitWriteString(name);
-                            p.bitWriteUnsignedInt(5, colorModel);
-                            p.bitWriteString(this.pseudo);
-                            p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]) + 3300);
-                            data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [29, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(data);
-                            setTimeout(function() {
-                                map.delete(id);
-                                data.active = false;
-                                id = this.writeMapFXChange(data);
-                                map.delete(id);
-                                p = new SocketMessage();
-                                p.bitWriteBoolean(arrosed);
-                                p.bitWriteSignedInt(16, posX);
-                                p.bitWriteSignedInt(16, posY);
-                                p.bitWriteUnsignedInt(8, surfacebody);
-                                p.bitWriteString(name);
-                                p.bitWriteUnsignedInt(5, colorModel);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]));
-                                data = {
-                                    id: 5,
-                                    sid: obj_id,
-                                    active: true,
-                                    data: [19, objectId - 10000, p],
-                                    map: true,
-                                    close: 1
-                                }, id = this.writeMapFXChange(data);
-                                map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                                setTimeout(function() {
-                                    map.delete(map.data.FLOWER[obj_id][0]);
-                                    data.active = false;
-                                    id = this.writeMapFXChange(data);
-                                    map.delete(id);
-                                }.bind(this), 15 * 60 * 1000);
-                            }.bind(this), 6 * 60 * 1000);
-                        }.bind(this), 3 * 60 * 1000);
-                    }
-                }  else if ([10269].includes(objectId)) {
-                    if (hasData) {
-                        let arrosed = binaryData.bitReadBoolean(),
-                            posX = binaryData.bitReadSignedInt(16),
-                            posY = binaryData.bitReadSignedInt(16),
-                            surfacebody = binaryData.bitReadUnsignedInt(8),
-                            name = binaryData.bitReadString(),
-                            colorModel = binaryData.bitReadUnsignedInt(5),
-                            map = this.map.maps[this.mapId],
-                            time = parseInt(GlobalProperties.getServerTime()[0]) + 70 * 60 * 1000;
-                        let p = new SocketMessage();
-                        p.bitWriteBoolean(arrosed);
-                        p.bitWriteSignedInt(16, posX);
-                        p.bitWriteSignedInt(16, posY);
-                        p.bitWriteUnsignedInt(8, surfacebody);
-                        p.bitWriteString(name);
-                        p.bitWriteUnsignedInt(5, colorModel);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(32, time);
-                        let obj_id = map.objectPid;
-                        let data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [39, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            },
-                            id = this.writeMapFXChange(data);
-                        if (!map.data.FLOWER) map.data.FLOWER = {};
-                        map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                        setTimeout(function() {
-                            map.delete(id);
-                            data.active = false;
-                            id = this.writeMapFXChange(data);
-                            map.delete(id);
-                            p = new SocketMessage();
-                            p.bitWriteBoolean(arrosed);
-                            p.bitWriteSignedInt(16, posX);
-                            p.bitWriteSignedInt(16, posY);
-                            p.bitWriteUnsignedInt(8, surfacebody);
-                            p.bitWriteString(name);
-                            p.bitWriteUnsignedInt(5, colorModel);
-                            p.bitWriteString(this.pseudo);
-                            p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]) + 3300);
-                            data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [39, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(data);
-                            setTimeout(function() {
-                                map.delete(id);
-                                data.active = false;
-                                id = this.writeMapFXChange(data);
-                                map.delete(id);
-                                p = new SocketMessage();
-                                p.bitWriteBoolean(arrosed);
-                                p.bitWriteSignedInt(16, posX);
-                                p.bitWriteSignedInt(16, posY);
-                                p.bitWriteUnsignedInt(8, surfacebody);
-                                p.bitWriteString(name);
-                                p.bitWriteUnsignedInt(5, colorModel);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]));
-                                data = {
-                                    id: 5,
-                                    sid: obj_id,
-                                    active: true,
-                                    data: [39, objectId - 10000, p],
-                                    map: true,
-                                    close: 1
-                                }, id = this.writeMapFXChange(data);
-                                map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                                setTimeout(function() {
-                                    map.delete(map.data.FLOWER[obj_id][0]);
-                                    data.active = false;
-                                    id = this.writeMapFXChange(data);
-                                    map.delete(id);
-                                }.bind(this), 15 * 60 * 1000);
-                            }.bind(this), 6 * 60 * 1000);
-                        }.bind(this), 3 * 60 * 1000);
-                    }
-                } else if ([10287].includes(objectId)) {
-                    if (hasData) {
-                        let arrosed = binaryData.bitReadBoolean(),
-                            posX = binaryData.bitReadSignedInt(16),
-                            posY = binaryData.bitReadSignedInt(16),
-                            surfacebody = binaryData.bitReadUnsignedInt(8),
-                            name = binaryData.bitReadString(),
-                            colorModel = binaryData.bitReadUnsignedInt(5),
-                            map = this.map.maps[this.mapId],
-                            time = parseInt(GlobalProperties.getServerTime()[0]) + 70 * 60 * 1000;
-                        let p = new SocketMessage();
-                        p.bitWriteBoolean(arrosed);
-                        p.bitWriteSignedInt(16, posX);
-                        p.bitWriteSignedInt(16, posY);
-                        p.bitWriteUnsignedInt(8, surfacebody);
-                        p.bitWriteString(name);
-                        p.bitWriteUnsignedInt(5, colorModel);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(32, time);
-                        let obj_id = map.objectPid;
-                        let data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [42, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            },
-                            id = this.writeMapFXChange(data);
-                        if (!map.data.FLOWER) map.data.FLOWER = {};
-                        map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                        setTimeout(function() {
-                            map.delete(id);
-                            data.active = false;
-                            id = this.writeMapFXChange(data);
-                            map.delete(id);
-                            p = new SocketMessage();
-                            p.bitWriteBoolean(arrosed);
-                            p.bitWriteSignedInt(16, posX);
-                            p.bitWriteSignedInt(16, posY);
-                            p.bitWriteUnsignedInt(8, surfacebody);
-                            p.bitWriteString(name);
-                            p.bitWriteUnsignedInt(5, colorModel);
-                            p.bitWriteString(this.pseudo);
-                            p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]) + 3300);
-                            data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [42, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(data);
-                            setTimeout(function() {
-                                map.delete(id);
-                                data.active = false;
-                                id = this.writeMapFXChange(data);
-                                map.delete(id);
-                                p = new SocketMessage();
-                                p.bitWriteBoolean(arrosed);
-                                p.bitWriteSignedInt(16, posX);
-                                p.bitWriteSignedInt(16, posY);
-                                p.bitWriteUnsignedInt(8, surfacebody);
-                                p.bitWriteString(name);
-                                p.bitWriteUnsignedInt(5, colorModel);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]));
-                                data = {
-                                    id: 5,
-                                    sid: obj_id,
-                                    active: true,
-                                    data: [42, objectId - 10000, p],
-                                    map: true,
-                                    close: 1
-                                }, id = this.writeMapFXChange(data);
-                                map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                                setTimeout(function() {
-                                    map.delete(map.data.FLOWER[obj_id][0]);
-                                    data.active = false;
-                                    id = this.writeMapFXChange(data);
-                                    map.delete(id);
-                                }.bind(this), 15 * 60 * 1000);
-                            }.bind(this), 6 * 60 * 1000);
-                        }.bind(this), 3 * 60 * 1000);
-                    }
-                } else if ([10332].includes(objectId)) {
-                    if (hasData) {
-                        let arrosed = binaryData.bitReadBoolean(),
-                            posX = binaryData.bitReadSignedInt(16),
-                            posY = binaryData.bitReadSignedInt(16),
-                            surfacebody = binaryData.bitReadUnsignedInt(8),
-                            name = binaryData.bitReadString(),
-                            colorModel = binaryData.bitReadUnsignedInt(5),
-                            map = this.map.maps[this.mapId],
-                            time = parseInt(GlobalProperties.getServerTime()[0]) + 70 * 60 * 1000;
-                        let p = new SocketMessage();
-                        p.bitWriteBoolean(arrosed);
-                        p.bitWriteSignedInt(16, posX);
-                        p.bitWriteSignedInt(16, posY);
-                        p.bitWriteUnsignedInt(8, surfacebody);
-                        p.bitWriteString(name);
-                        p.bitWriteUnsignedInt(5, colorModel);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(32, time);
-                        let obj_id = map.objectPid;
-                        let data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [48, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            },
-                            id = this.writeMapFXChange(data);
-                        if (!map.data.FLOWER) map.data.FLOWER = {};
-                        map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                        setTimeout(function() {
-                            map.delete(id);
-                            data.active = false;
-                            id = this.writeMapFXChange(data);
-                            map.delete(id);
-                            p = new SocketMessage();
-                            p.bitWriteBoolean(arrosed);
-                            p.bitWriteSignedInt(16, posX);
-                            p.bitWriteSignedInt(16, posY);
-                            p.bitWriteUnsignedInt(8, surfacebody);
-                            p.bitWriteString(name);
-                            p.bitWriteUnsignedInt(5, colorModel);
-                            p.bitWriteString(this.pseudo);
-                            p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]) + 3300);
-                            data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [48, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(data);
-                            setTimeout(function() {
-                                map.delete(id);
-                                data.active = false;
-                                id = this.writeMapFXChange(data);
-                                map.delete(id);
-                                p = new SocketMessage();
-                                p.bitWriteBoolean(arrosed);
-                                p.bitWriteSignedInt(16, posX);
-                                p.bitWriteSignedInt(16, posY);
-                                p.bitWriteUnsignedInt(8, surfacebody);
-                                p.bitWriteString(name);
-                                p.bitWriteUnsignedInt(5, colorModel);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]));
-                                data = {
-                                    id: 5,
-                                    sid: obj_id,
-                                    active: true,
-                                    data: [48, objectId - 10000, p],
-                                    map: true,
-                                    close: 1
-                                }, id = this.writeMapFXChange(data);
-                                map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                                setTimeout(function() {
-                                    map.delete(map.data.FLOWER[obj_id][0]);
-                                    data.active = false;
-                                    id = this.writeMapFXChange(data);
-                                    map.delete(id);
-                                }.bind(this), 15 * 60 * 1000);
-                            }.bind(this), 6 * 60 * 1000);
-                        }.bind(this), 3 * 60 * 1000);
-                    }
-                } else if ([10182, 10183, 10184].includes(objectId)) {
-                    if (hasData) {
-                        let arrosed = binaryData.bitReadBoolean(),
-                            posX = binaryData.bitReadSignedInt(16),
-                            posY = binaryData.bitReadSignedInt(16),
-                            surfacebody = binaryData.bitReadUnsignedInt(8),
-                            name = binaryData.bitReadString(),
-                            colorModel = binaryData.bitReadUnsignedInt(5),
-                            map = this.map.maps[this.mapId],
-                            time = parseInt(GlobalProperties.getServerTime()[0]) + 70 * 60 * 1000;
-                        let p = new SocketMessage();
-                        p.bitWriteBoolean(arrosed);
-                        p.bitWriteSignedInt(16, posX);
-                        p.bitWriteSignedInt(16, posY);
-                        p.bitWriteUnsignedInt(8, surfacebody);
-                        p.bitWriteString(name);
-                        p.bitWriteUnsignedInt(5, colorModel);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(32, time);
-                        let obj_id = map.objectPid;
-                        let data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [29, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            },
-                            id = this.writeMapFXChange(data);
-                        if (!map.data.FLOWER) map.data.FLOWER = {};
-                        map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                        setTimeout(function() {
-                            map.delete(id);
-                            data.active = false;
-                            id = this.writeMapFXChange(data);
-                            map.delete(id);
-                            p = new SocketMessage();
-                            p.bitWriteBoolean(arrosed);
-                            p.bitWriteSignedInt(16, posX);
-                            p.bitWriteSignedInt(16, posY);
-                            p.bitWriteUnsignedInt(8, surfacebody);
-                            p.bitWriteString(name);
-                            p.bitWriteUnsignedInt(5, colorModel);
-                            p.bitWriteString(this.pseudo);
-                            p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]) + 3300);
-                            data = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [29, objectId - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(data);
-                            setTimeout(function() {
-                                map.delete(id);
-                                data.active = false;
-                                id = this.writeMapFXChange(data);
-                                map.delete(id);
-                                p = new SocketMessage();
-                                p.bitWriteBoolean(arrosed);
-                                p.bitWriteSignedInt(16, posX);
-                                p.bitWriteSignedInt(16, posY);
-                                p.bitWriteUnsignedInt(8, surfacebody);
-                                p.bitWriteString(name);
-                                p.bitWriteUnsignedInt(5, colorModel);
-                                p.bitWriteString(this.pseudo);
-                                p.bitWriteUnsignedInt(32, parseInt(GlobalProperties.getServerTime()[0]));
-                                data = {
-                                    id: 5,
-                                    sid: obj_id,
-                                    active: true,
-                                    data: [29, objectId - 10000, p],
-                                    map: true,
-                                    close: 1
-                                }, id = this.writeMapFXChange(data);
-                                map.data.FLOWER[obj_id] = [id, posX, posY, surfacebody, name, colorModel, this.pseudo, objectId];
-                                setTimeout(function() {
-                                    map.delete(map.data.FLOWER[obj_id][0]);
-                                    data.active = false;
-                                    id = this.writeMapFXChange(data);
-                                    map.delete(id);
-                                }.bind(this), 15 * 60 * 1000);
-                            }.bind(this), 6 * 60 * 1000);
-                        }.bind(this), 3 * 60 * 1000);
-                    }
-                } else if (objectId == 42) {
-                    let jsp = loc5.bitReadUnsignedInt(2),
-                        fxsid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_FX_SID),
-                        type = loc5.bitReadUnsignedInt(5);
-                    if (!this.data.FLOWER) {
-                        this.data.FLOWER = true;
-                        let p = new SocketMessage();
-                        p.bitWriteUnsignedInt(5, type);
-                        p.bitWriteUnsignedInt(5, 1);
-                        let data_r = {
-                                loc17: true,
-                                id: 6,
-                                sid: 42,
-                                active: true,
-                                data: [29, 42, p],
-                                map: true
-                            },
-                            data = this.writeUserFXChange(objectId, data_r);
-                        setTimeout(function() {
-                            this.map.maps[this.mapId].delete(data);
-                            data_r.active = false;
-                            data = this.writeUserFXChange(objectId, data_r);
-                            this.map.maps[this.mapId].delete(data);
-                            delete this.data.FLOWER;
-                        }.bind(this), 60 * 1000);
                     }
                 } else if (objectId == 10125) {
                     if (hasData) {
@@ -5583,7 +5200,9 @@ class BblLogged extends BblCamera {
                             posY = binaryData.bitReadSignedInt(17),
                             mouseX = binaryData.bitReadSignedInt(17),
                             mouseY = binaryData.bitReadSignedInt(17),
-                            popoId = binaryData.bitReadUnsignedInt(32),
+                            popoId = binaryData.bitReadUnsignedInt(32);
+                        if (!this.server.conf.pouvoirs.prendre(this, popoId)) return;
+                        let
                             ssid = 2000 + parseInt(Math.random() * 9871),
                             p = new SocketMessage();
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
@@ -5680,7 +5299,7 @@ class BblLogged extends BblCamera {
                         }
                         if (!map.data.TRAMPO[pid]) {
                             map.data.TRAMPO[pid] = [0, pid, posX, posY];
-                        }
+                        } else if (this.usage) this.usage.avant = true; // il saute sur un trampoline deja pose
                         p.bitWriteUnsignedInt(2, 0);
                         p.bitWriteSignedInt(17, posX);
                         p.bitWriteSignedInt(17, posY);
@@ -5734,27 +5353,11 @@ class BblLogged extends BblCamera {
                         if (activ) this.fxUser[objectId] = data;
                         else delete this.fxUser[objectId];
                     }
-                } else if (objectId == 10092) {
-                    if (hasData) {
-                        let activ = binaryData.bitReadBoolean(),
-                            p = new SocketMessage();
-                        let data = this.writeUserFXChange(objectId, {
-                            loc17: true,
-                            id: 6,
-                            sid: objectId,
-                            active: activ,
-                            data: [19, objectId - 10000, p],
-                            map: true
-                        });
-                        data.push(0);
-                        if (activ) this.fxUser[objectId] = data;
-                        else delete this.fxUser[objectId];
-                    }
                 } else if (objectId == 10086) {
                     if (hasData) {
                         let close = binaryData.bitReadUnsignedInt(2),
                             p = new SocketMessage();
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 86));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         let data = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -5987,7 +5590,7 @@ class BblLogged extends BblCamera {
                         this.reloadSkin(this.mainUser.skinId);
                         let p = new SocketMessage(),
                             data = null
-                        p.bitWriteUnsignedInt(32, 300);
+                        p.bitWriteUnsignedInt(32, this.server.conf.pouvoirs.reste(this, 21));
                         p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
                         data = this.writeUserFXChange(objectId, {
                             loc17: true,
@@ -6090,8 +5693,9 @@ class BblLogged extends BblCamera {
                     }
                 } else if (objectId >= 12000) {
                     if (hasData) {
-                        let fx_id = parseInt(objectId / 1000) - 12,
-                            fx_sid = parseInt((objectId / 1000).toString().split(".")[1]);
+                        const blibli = powerInfo[objectId] || this.server.conf.pouvoirs.description(objectId);
+                        if (!blibli) return;
+                        const [fx_id, fx_sid] = blibli;
                         let activ = binaryData.bitReadUnsignedInt(2),
                             p = new SocketMessage(),
                             data = null;
@@ -6130,36 +5734,21 @@ class BblLogged extends BblCamera {
                         else delete this.fxUser[objectId];
                     }
                 }
-                /*
-                                if (reload_pouvoir) {
-                                    let pouvoir = this.pouvoirs[objectId];
-                                    pouvoir.count -= 1;
-                                    let p = new SocketMessage(2, 12);
-                                    p.bitWriteBoolean(true);
-                                    p.bitWriteUnsignedInt(8, 1);
-                                    p.bitWriteUnsignedInt(32, objectId);
-                                    p.bitWriteUnsignedInt(32, pouvoir.count);
-                                    p.bitWriteUnsignedInt(32, pouvoir.expire);
-                                    p.bitWriteBinaryData(new SocketMessage());
-                                    p.bitWriteBoolean(false);
-                                    this.send(p);
-                                    this.query(`UPDATE object SET count = ${pouvoir.count} WHERE login = '${this.login}' AND ObjectId = ${objectId}`);
-                                }*/
             } else if (stype == 15) { 
                 const fx_id = loc5.bitReadUnsignedInt(GlobalProperties.BIT_FX_ID);
+                if (this.server.conf.objets.recevoir(this, fx_id, loc5)) return;
                 if (fx_id == 40) { // fenetre d'un mini-monstre
                     this.server.conf.monstres.gerer(this, loc5);
+                } else if (fx_id == 22) { // sac a pioche et machine de la mine
+                    this.server.conf.mysthoria.recevoir(this, loc5);
+                } else if (fx_id == 34) { // mordu par une creature de la nuit
+                    this.server.conf.nuit.mordre(this, loc5);
+                } else if (fx_id == 42) { // rayon de glace
+                    this.server.conf.fury.geler(this, loc5);
                 } else if (fx_id == 14) {//Load other univers 
                     if (loc5.bitReadBoolean()) {
                         const new_server = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SERVER_ID);
-                        if (new_server != this.serverId) {
-                            var packet = new SocketMessage(4, 2, this);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, this.mapId);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, new_server);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_FILEID, this.mapId);
-                            packet.bitWriteUnsignedInt(GlobalProperties.BIT_METHODE_ID, 4);
-                            this.send(packet);
-                        }
+                        this.changerUnivers(new_server);
                     }
                 } else if (fx_id == 3) {
                     let p = new SocketMessage();
@@ -6204,6 +5793,7 @@ class BblLogged extends BblCamera {
                     this.setPotion2(name2[id], id, 60);
                     this.setPotionBigpoop(name3[id], id, 60);
                     this.setPotionFantome(fantomename[id], id, 60);
+                    if (id == 80) this.server.conf.objets.boirePotionCaca(this);
                 } else if (fx_id == 31) {
                     if (this.mapId != 501) this.teleportToMap(1, 501, this.serverId, 4);
                 } else if (fx_id == 38) {
@@ -6257,210 +5847,12 @@ class BblLogged extends BblCamera {
                 }
             }
         } else if (type == 8) {
-            if (stype == 1) {
-                let type = loc5.bitReadUnsignedInt(8);
-                if (type == 1) {
-                    this.data.NAVAL = ["WAIT", this.server.conf.data.navalId, null, []];
-                    this.server.conf.data.navalId++;
-                    let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                        player = this.getUserByUid(user),
-                        p = new SocketMessage();
-                    if (!player.data.NAVAL) {
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                        player.writeUserFXChange(type, {
-                            loc17: true,
-                            id: 6,
-                            sid: type,
-                            active: true,
-                            data: [10, 1, p],
-                            map: false
-                        });
-                    } else if (player.data.NAVAL[0] == "WAIT") {
-                        let pid = this.server.conf.data.navalId;
-                        this.server.conf.data.navalId++;
-                        player.data.NAVAL[0] = "LAUNCH";
-                        this.data.NAVAL[0] = "LAUNCH";
-                        player.data.NAVAL[1] = pid;
-                        this.data.NAVAL[1] = pid;
-                        this.data.NAVAL[2] = player;
-                        player.data.NAVAL[2] = this;
-                        p.bitWriteUnsignedInt(16, player.data.NAVAL[1]);
-                        p.bitWriteString(this.pseudo);
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                        p.bitWriteBoolean(false);
-                        player.writeUserFXChange(type, {
-                            loc17: true,
-                            id: 6,
-                            sid: type,
-                            active: true,
-                            data: [10, 2, p],
-                            map: false
-                        });
-                        p = new SocketMessage();
-                        p.bitWriteUnsignedInt(16, player.data.NAVAL[1]);
-                        p.bitWriteString(player.pseudo);
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, player.uid);
-                        p.bitWriteBoolean(false);
-                        this.writeUserFXChange(type, {
-                            loc17: true,
-                            id: 6,
-                            sid: type,
-                            active: true,
-                            data: [10, 2, p],
-                            map: false
-                        });
-                    }
-                } else if (type == 3) {
-                    let gameId = loc5.bitReadUnsignedInt(16),
-                        data = [];
-                    while (loc5.bitReadBoolean()) {
-                        let donnes = {
-                            TYPE: loc5.bitReadUnsignedInt(3),
-                            XPOS: loc5.bitReadUnsignedInt(5),
-                            YPOS: loc5.bitReadUnsignedInt(5),
-                            ROT: loc5.bitReadUnsignedInt(2),
-                            data: []
-                        };
-                        while (loc5.bitReadBoolean()) {
-                            donnes.data.push([loc5.bitReadSignedInt(3), loc5.bitReadSignedInt(3)]);
-                        }
-                        data.push(donnes);
-                    }
-                    this.data.NAVAL[3] = data;
-                    this.data.NAVAL[2].writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 4, new SocketMessage()],
-                        map: false
-                    });
-                }
-
-            }
-
-            //Donjon
-
-            else if (type == 6) {
-                let type = loc5.bitReadUnsignedInt(8);
-            if (type == 1) {
-                this.data.MEDIEVALLUNCHER = ["WAIT", this.server.conf.data.MedievalId, null, []];
-                this.server.conf.data.MedievalId++;
-                let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                    player = this.getUserByUid(user),
-                    p = new SocketMessage();
-                } else if (player.data.MEDIEVALLUNCHER[0] == "WAIT") {
-                    let pid = this.server.conf.data.MedievalId;
-                    this.server.conf.data.MedievalId++;
-                    player.data.MEDIEVALLUNCHER[0] = "LAUNCH";
-                    this.data.MEDIEVALLUNCHER[0] = "LAUNCH";
-                    this.data.MEDIEVALLUNCHER[2] = player;
-                    player.data.MEDIEVALLUNCHER[2] = this;
-                    p.bitWriteUnsignedInt(16, player.data.MEDIEVALLUNCHER[1]);
-                    p.bitWriteString(this.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                    p.bitWriteBoolean(false);
-                    player.writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 2, p],
-                        map: false
-                    });
-                    p = new SocketMessage();
-                    p.bitWriteUnsignedInt(16, player.data.MEDIEVALLUNCHER[1]);
-                    p.bitWriteString(player.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, player.uid);
-                    p.bitWriteBoolean(false);
-                    this.writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 2, p],
-                        map: false
-                    });
-                }
-            }
-            if (type == 4) {
-                this.data.MEDIEVALLUNCHER = ["WAIT", this.server.conf.data.MedievalId, null, []];
-                this.server.conf.data.MedievalId++;
-                let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                    player = this.getUserByUid(user),
-                    p = new SocketMessage();
-                if (!player.data.MEDIEVALLUNCHER) {
-                    p.bitWriteString(this.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                    player.writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 1, p],
-                        map: false
-                    });
-                 }
-
-            }
-            if (stype == 3) { //Send Player To the dongeon 
-                this.data.MEDIEVALLUNCHER = ["WAIT", this.server.conf.data.MedievalId, null, []];
-                this.server.conf.data.MedievalId++;
-                let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                    player = this.getUserByUid(user),
-                    p = new SocketMessage();
-                
-                    // tp to map 499[partyid]
-            }
-            if (stype == 4) { //Invite Player To the dongeon 
-                this.data.MEDIEVALLUNCHER = ["WAIT", this.server.conf.data.MedievalId, null, []];
-                this.server.conf.data.MedievalId++;
-                let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                    player = this.getUserByUid(user),
-                    p = new SocketMessage();
-                if (!player.data.MEDIEVALLUNCHER) {
-                    p.bitWriteString(this.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                    player.writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 1, p],
-                        map: false
-                    });
-                 }
-            }
-            if (stype == 5) { //Invited Player Answer
-                this.data.MEDIEVALLUNCHER = ["WAIT", this.server.conf.data.MedievalId, null, []];
-                this.server.conf.data.MedievalId++;
-                let user = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
-                    player = this.getUserByUid(user),
-                    p = new SocketMessage();
-                if (!player.data.MEDIEVALLUNCHER) {
-                    p.bitWriteString(this.pseudo);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, this.uid);
-                    p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, this.pid);
-                    player.writeUserFXChange(type, {
-                        loc17: true,
-                        id: 6,
-                        sid: type,
-                        active: true,
-                        data: [10, 1, p],
-                        map: false
-                    });
-                 }
-            }
-     
-
-
-
-
-
+            if (stype == 1) this.server.conf.navale.recevoir(this, loc5);
+            else if (stype == 2) this.server.conf.morpion.recevoir(this, loc5);
+            else if (stype == 3) this.server.conf.fury.recevoir(this, loc5);
+            else if (stype == 4) this.server.conf.nuit.recevoir(this, loc5);
+            else if (stype == 5) this.recevoirManoir(loc5);
+            else if (stype == 6) this.server.conf.donjon.recevoir(this, loc5);
         } else if (type == 9) {
             if (stype == 1) {
                 const s_type = loc5.bitReadUnsignedInt(3);
@@ -6576,8 +5968,9 @@ class BblLogged extends BblCamera {
                         });
                     }
                 } else if ([448, 449, 450, 451, 452, 453, 454, 455].includes(this.mapId)) {
-                    if (s_type == 2 && this.data.PYRAMIDE) {
-                        this.data.PYRAMIDE[1] += 1;
+                    if (s_type == 2 && this.data.PYRAMIDE && !this.data.PYRAMIDE[1].has(this.mapId)) {
+                        this.data.PYRAMIDE[1].add(this.mapId);
+                        this.server.conf.jetons.ajouter(this.uid, 'pyramide', 1);
                         let p = new SocketMessage();
                         p.bitWriteUnsignedInt(3, 1);
                         p.bitWriteBoolean(false);
@@ -6711,6 +6104,7 @@ class BblLogged extends BblCamera {
                 }
             } else if (stype == 2) {
                 let mid = loc5.bitReadUnsignedInt(32);
+                if (!this.server.conf.pouvoirs.possede(this.uid, mid - 9000)) return this.sendMsg('Tu n\'as pas cette maison. Elle est en vente dans la boutique du site.');
                 if (!conf.maisons) conf.maisons = {};
                 if (!conf.homeId) conf.homeId = 1000;
                 if (this.data.MAISON_ON || this.data.MAISON_ACTIF) {
@@ -6744,6 +6138,7 @@ class BblLogged extends BblCamera {
                     224: 458,
                     228: 459,
                     260: 472,
+                    265: 473,
                     281: 497,
                     321: 503,
                     328: 507,
@@ -6794,6 +6189,8 @@ class BblLogged extends BblCamera {
                     458: { x: 81750, y: 37650 },
                     459: { x: 90350, y: 38850 },
                     472: { x: 47250, y: 28850 },
+                    473: { x: 47500, y: 30000 },
+                    539: { x: 37500, y: 25000 },
                     497: { x: 85950, y: 35450 },
                     507: { x: 20450, y: 27750 },
                     518: { x: 11150, y: 32250 },
@@ -6952,6 +6349,10 @@ class BblLogged extends BblCamera {
                         name: "Tipi",
                         maps: [472]
                     },
+                    473: {
+                        name: "Van",
+                        maps: [473]
+                    },
                     497: {
                         name: "Maison Pain d'Épices",
                         maps: [497]
@@ -7054,43 +6455,9 @@ class BblLogged extends BblCamera {
             }
         } else if (type == 7) {
             if (stype == 1) {
+                if (this.server.conf.objets.actionSkin(this, loc5)) return;
                 if (this.data.MONTURE) {
-                    if (this.data.MONTURE[1] == 11573) {
-                        let map = this.map.maps[this.mapId];
-                        for (let i in map.data.FLOWER) {
-                            let data = map.data.FLOWER[i],
-                                p = new SocketMessage();
-                            p.bitWriteBoolean(true);
-                            p.bitWriteSignedInt(16, data[1]);
-                            p.bitWriteSignedInt(16, data[2]);
-                            p.bitWriteUnsignedInt(8, data[3]);
-                            p.bitWriteString(data[4]);
-                            p.bitWriteUnsignedInt(5, data[5]);
-                            p.bitWriteString(data[6]);
-                            p.bitWriteUnsignedInt(32, GlobalProperties.getServerTime()[0]);
-                            map.delete(data[0]);
-                            let ndata = {
-                                    id: 5,
-                                    sid: data[7],
-                                    active: false,
-                                    data: [29, data[7] - 10000, p],
-                                    map: true,
-                                    close: 1
-                                },
-                                id = this.writeMapFXChange(ndata);
-                            map.delete(id);
-                            let obj_id = map.objectPid;
-                            ndata = {
-                                id: 5,
-                                sid: obj_id,
-                                active: true,
-                                data: [29, data[7] - 10000, p],
-                                map: true,
-                                close: 1
-                            }, id = this.writeMapFXChange(ndata);
-                            map.data.FLOWER[i][0] = id;
-                        }
-                    }
+                    if (this.data.MONTURE[1] == 11573) this.server.conf.objets.arroserCarte(this);
                 }
                 //Druide to wolf
                 else if (this.mainUser.skinId == 520){
@@ -7210,6 +6577,11 @@ class BblLogged extends BblCamera {
             if (stype == 2) { //Reaction on forced changed skin 
                 let uid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_USER_ID),
                     skinid = loc5.bitReadUnsignedInt(GlobalProperties.BIT_SKIN_ID);
+                if (skinid == 306) { // eclabousse par une bouteille d'eau : il est lave
+                    this.writeUserFXChange(7600, { loc17: true, id: 3, sid: 7600, active: false, data: [], map: true });
+                    delete this.fxUser[7600];
+                    return;
+                }
                 let p = new SocketMessage();
                 p.bitWriteBoolean(true);
                 p.bitWriteUnsignedInt(6, 5);     
@@ -7291,15 +6663,10 @@ class BblLogged extends BblCamera {
                 if(skinid == 371) { //Golden Chicken 
                     p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID,372); //Bliblis eggs 
                 }
-                if(skinid == 606) { //Hunter 
-                    if([90, 92, 424, 418, 436, 563].includes(this.mainUser.skinId)) {
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID,95); //Skull 
-                    }
-                }
-                if(skinid == 607) { //Huntress 
-                    if([90, 92, 424, 418, 436, 563].includes(this.mainUser.skinId)) {
-                        p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID,95); //Skull 
-                    }
+                if(skinid == 606 || skinid == 607) { //Hunter, Huntress 
+                    const equipe = this.server.conf.nuit.equipeDuSkin(this.mainUser.skinId);
+                    if (equipe < 0 || equipe == 3) return; // seules les creatures de la nuit y sont sensibles
+                    p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID,95); //Skull 
                 }
 
                 p.bitWriteBoolean(false);
@@ -7485,8 +6852,12 @@ class Client extends BblLogged {
         if (this.connected) {
             this.connected = false;
             this.methodeId = 3;
+            if (this.mapId == 499) { // il reviendra a l'entree du donjon
+                this.data.DESTINATION = 501;
+                [this.mainUser.position.x, this.mainUser.position.y] = respawn[501];
+            }
             if (this.uid) {
-                this.server.database('UPDATE chat SET mapId = ?  WHERE login = ?', [this.mapId, this.login]);
+                this.server.database('UPDATE chat SET mapId = ?  WHERE login = ?', [this.data.DESTINATION || this.mapId, this.login]);
                 this.server.database('UPDATE chat SET posX = ? WHERE login = ?', [this.mainUser.position.x, this.login]);
                 this.server.database('UPDATE chat SET posY = ? WHERE login = ?', [this.mainUser.position.y, this.login]);
                 //this.server.database('UPDATE chat SET direction = ? WHERE login = ?', [this.mainUser.direction, this.login]);
@@ -7494,6 +6865,15 @@ class Client extends BblLogged {
                 this.server.database('UPDATE users SET online_chat = 0 WHERE login = ?',[this.login]);
             }
             suivi.depart(this);
+            suivi.fermer(this);
+            this.server.conf.navale.deconnecter(this);
+            this.server.conf.morpion.deconnecter(this);
+            this.server.conf.donjon.deconnecter(this);
+            this.server.conf.mysthoria.arreter(this);
+            this.server.conf.fury.quitter(this);
+            this.server.conf.nuit.quitter(this);
+            this.server.conf.pouvoirs.quitter(this);
+            this.server.conf.objets.quitter(this);
             if (this.data.CORPS_ASTRAL) {
                 let map = this.map.maps[this.data.CORPS_ASTRAL[1]];
                 this.reloadSkin(this.mainUser.skinId);
@@ -7627,6 +7007,8 @@ class Client extends BblLogged {
             this.server.delClient(this);
         } else if (this.isConsole) {
             delete this.server.console[this.pid];
+            this.cameras = {};
+            this.majVues();
             this.majEnLigne();
             suivi.fermer(this);
             for (const membre of this.consoles()) if (membre != this && this.visiblePar(membre)) this.annoncerDepartMembre(membre);
@@ -7688,8 +7070,7 @@ class Client extends BblLogged {
                         this.sendError("");
                     }
                 }*/
-                this.pid = this.server.pid;
-                this.server.pid++;
+                this.pid = prochainPid++;
                 packet = new SocketMessage(1, 3);
                 packet.bitWriteUnsignedInt(24, this.pid);
                 this.pseudo = "Touriste_" + this.pid;
@@ -7791,6 +7172,7 @@ class Map {
         for (var i in this.userList) {
             if (this.userList[i] != me) {
                 let user = this.userList[i];
+                if (opts && opts.data && !user.isConsole && user.data.DONJON != opts.data.DONJON) continue; // chaque partie du donjon est isolee
                 if (opts != false && opts.data && opts.data.MAISON_ACTIF && user.data.MAISON_ACTIF) {
                     if (user.data.MAISON_ACTIF.id == opts.data.MAISON_ACTIF.id) this.userList[i].send(packet);
                 } else {
@@ -7823,6 +7205,7 @@ class FxManager {
         this.fxsid = 4000;
     }
     writeUserFXChange(user, data) {
+        if (user.usage && data.active) user.usage.actif = true; // le pouvoir utilise a marche (pouvoirs.js)
         var packet = new SocketMessage(5, 6, user);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_USER_PID, user.pid);
         packet.bitWriteBoolean(data.loc17);
@@ -7835,7 +7218,7 @@ class FxManager {
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_FX_SID, data.sid);
         var p = this.executeFXUserMessage(data);
         packet.bitWriteBinaryData(p);
-        if (data.map) user.map.maps[user.mapId].sendAll(packet);
+        if (data.map) user.map.maps[user.mapId].sendAll(packet, data.autres ? user : null, user); // autres : pas a lui-meme
         else user.send(packet);
         return [data.id, data.sid, p];
     }
@@ -7876,6 +7259,7 @@ class FxManager {
         return p;
     }
     writeMapFXChange(user, data, map = user.mapId) {
+        if (user.usage && data.active) user.usage.actif = true;
         var packet = new SocketMessage(5, 10);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, map);
         packet.bitWriteUnsignedInt(GlobalProperties.BIT_SERVER_ID, user.serverId);
@@ -7917,6 +7301,8 @@ class FxManager {
 
 var fxManager = new FxManager();
 
+let prochainPid = 1; // un numero par connexion, commun aux univers pour que la console ne les confonde pas
+
 class ServerBBL {
     constructor(port, conf) {
         this.map = new MapManager();
@@ -7926,9 +7312,8 @@ class ServerBBL {
         this.userList = {};
         this.console = {};
         this.database = null;
-        this.id = 12301 - port; //12301 - 12301 = origine 0 | 12302 - 12301 = legende 1 | 12303 - 12301 = fury tournament 2 
+        this.id = port - 12301; //12301 - 12301 = origine 0 | 12302 - 12301 = legende 1 | 12303 - 12301 = fury tournament 2 
         this.conf = conf;
-        this.pid = 1;
         this.bot = null;
     }
     createKDO() {
@@ -8109,13 +7494,16 @@ class ServerBBL {
         this.userList[user.pid] = user;
         this.reloadUserCount();
     }
+    // Joueurs de cet univers, de tous, puis de chacun
     reloadUserCount() {
-        var packet = new SocketMessage(1, 7);
-        packet.bitWriteUnsignedInt(16, Object.keys(this.userList).length - Object.keys(this.console).length); //origine
-        packet.bitWriteUnsignedInt(16, Object.keys(this.userList).length - Object.keys(this.console).length); //total
-        packet.bitWriteUnsignedInt(16, Object.keys(this.userList).length - Object.keys(this.console).length); //legende
-        packet.bitWriteUnsignedInt(16, 0); //fury
-        this.sendAll(packet);
+        const { univers } = this.conf.console,
+            nombres = univers.map((serveur) => Object.values(serveur.userList).filter((client) => !client.isConsole).length),
+            total = nombres.reduce((somme, nombre) => somme + nombre, 0);
+        univers.forEach((serveur, i) => {
+            const packet = new SocketMessage(1, 7);
+            for (const nombre of [nombres[i], total, ...nombres]) packet.bitWriteUnsignedInt(16, nombre);
+            serveur.sendAll(packet);
+        });
     }
     delClient(user) {
         stats[STATS.DEPART]++;
@@ -8130,7 +7518,6 @@ class ServerBBL {
     getNewUser(socket) {
         stats[STATS.TCP]++;
         let user = new Client(socket, this.map, this, fxManager);
-        this.pid++;
         if (this.bot == null) {
             this.bot = user;
             setInterval(this.createKDO.bind(this), 15 * 60 * 1000);
@@ -8151,6 +7538,7 @@ class ServerBBL {
 
 module.exports = ServerBBL;
 module.exports.suivi = suivi;
+module.exports.packsSmileys = packsSmileys;
 
 function arraysEqual(a, b) {
     if (a == null || b == null) return false;

@@ -946,6 +946,12 @@ return;
 }
 $ctor(){
 super.$ctor();
+const noel=new Date();
+if(noel.getMonth()==11||(noel.getMonth()==0&&noel.getDate()<7)){ // sapin de Noel et ses cadeaux (noel.js), du 1er decembre au 6 janvier
+for(const [Classe,x,y,taille] of [[D.sapin_noel,680,384,0.6],[D.cadeau_sapin_noel,680,384,0.6],[D.CatchNoel,605,324,3]]){
+const objet=$.n(Classe);objet.x=x;objet.y=y;objet.scaleX=objet.scaleY=taille;objet.visible=Classe!=D.CatchNoel;
+this.graphic.addChild(objet);
+}}
 this.mapWidth=950;
 this.mapHeight=425;
 this.horizonHeight=401;

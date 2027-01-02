@@ -1130,7 +1130,7 @@ r5=t9;
 t10=(t9-(this.fxManager.camera.mainUser.skinPhysicHeight/2));
 r5=t10;
 if(!(t10<100)){break b641;}
-r6=(Math.round((255*(1-(Math.max(r5,0)/50))))|0);
+r6=(Math.round((255*(1-(Math.max(r5,0)/100))))|0);
 r2=$.n(r1);
 r2.bitWriteUnsignedInt(this.GP.BIT_TYPE,8);
 r2.bitWriteUnsignedInt(this.GP.BIT_STYPE,3);
@@ -1744,7 +1744,7 @@ if(!s0){break b485;}
 r3=(+Math.sqrt((Math.pow((this.fxManager.camera.mainUser.x-this.x),2)+Math.pow(((this.fxManager.camera.mainUser.y-(this.fxManager.camera.mainUser.skinPhysicHeight/2))-this.y),2))));
 r3=(r3-(this.fxManager.camera.mainUser.skinPhysicHeight/2));
 if(!(r3<100)){break b485;}
-r4=(Math.round((255*(1-(Math.max(r3,0)/50))))|0);
+r4=(Math.round((255*(1-(Math.max(r3,0)/100))))|0);
 t4=this.fxManager.camera.getClassByName("net.SocketMessage");
 r5=t4;
 t5=$.n(t4);

@@ -10408,6 +10408,26 @@ super.$ctor();
 return;
 }
 },0);
+$.cls(D,"UserOptionTicTacToe","UserOptionTicTacToe",()=>D.flash$display$Sprite,[],S=>class UserOptionTicTacToe extends S{
+$ctor(){
+super.$ctor();
+const texte=$.n(D.flash$text$TextField),format=$.n(D.flash$text$TextFormat,"Verdana",8,0xffffff,true);
+format.align="center";
+this.graphics.beginFill(0x0099dd);
+this.graphics.drawRoundRect(0,0,53,21,6,6);
+this.graphics.endFill();
+texte.defaultTextFormat=format;
+texte.selectable=false;
+texte.width=57;
+texte.height=16;
+texte.x=-2;
+texte.y=3;
+texte.text="TicTacToe";
+this.addChild(texte);
+this.mouseChildren=false;
+this.buttonMode=true;
+}
+},0);
 $.cls(D,"UserOptionOption","UserOptionOption",()=>D.flash$display$SimpleButton,[],S=>class UserOptionOption extends S{
 $ctor(){
 super.$ctor();
@@ -21897,6 +21917,11 @@ this.msgPopup.open(({"APP":D.PopupMessage,"TITLE":"Impossible !"}),({"MSG":"Tu n
 }
 return;
 }
+onOptionTicTacToeEvt(r1){
+const r3=$.n(D.fx$FxLoader);
+r3.initData=({"CHAT":this,"ACTION":1,"UID":$.g($.cast(r1.currentTarget,D.bbl$ClickOptionItem).root.data,"UID")});
+r3.loadFx(11);
+}
 onOptionNavaleEvt(r1){let r2,r3;
 r2=$.cast(r1.currentTarget,D.bbl$ClickOptionItem);
 r3=$.n(D.fx$FxLoader);
@@ -22406,11 +22431,15 @@ r1=this.userOption.addChild();
 r1.clip=$.n(D.UserOptionJeux);
 r1.clip.width=r1.clipWidth;
 r1.clip.height=r1.clipHeight;
-r1=r1.addChild();
+const jeux=r1;
+r1=jeux.addChild();
 r1.clip=$.n(D.UserOptionNavale);
 r1.clip.width=r1.clipWidth;
 r1.clip.height=r1.clipHeight;
 r1.addEventListener("click",$.m(this,"onOptionNavaleEvt"),false);
+r1=jeux.addChild();
+r1.clip=$.n(D.UserOptionTicTacToe);
+r1.addEventListener("click",$.m(this,"onOptionTicTacToeEvt"),false);
 r1=this.userOption.addChild();
 r1.visible=false;
 r1.clip=$.n(D.UserOptionAction);

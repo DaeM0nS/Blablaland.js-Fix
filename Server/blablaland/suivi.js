@@ -1,5 +1,6 @@
 /*
- * Suivi de joueurs par la console : chaque fenetre ouverte surveille un compte (uid), une adresse (ip)
+ * Suivi de joueurs, par la console ou par les amis (qui ne voient que l'arrivee, la carte et le depart).
+ * Dans la console, chaque fenetre ouverte surveille un compte (uid), une adresse (ip)
  * ou une connexion (pid), et recoit ses deplacements et ses messages.
  */
 const GlobalProperties = require('./bbl/GlobalProperties.js');
@@ -7,7 +8,7 @@ const SocketMessage = require('./client/SocketMessage.js');
 
 class Suivi {
     constructor() {
-        this.liste = []; // { membre, ip, uid, pid, carte, messages }
+        this.liste = []; // { membre, ip, uid, pid, ami, carte, messages }
     }
 
     /**
@@ -18,9 +19,9 @@ class Suivi {
         const droits = membre.server.conf.console;
         if (cible.ip && !droits.autorise(membre.grade, 'VIEWIP')) return;
         let suivi = this.trouver(membre, cible);
-        if (!suivi) this.liste.push(suivi = { membre, ip: cible.ip, uid: cible.uid, pid: cible.pid });
+        if (!suivi) this.liste.push(suivi = { membre, ip: cible.ip, uid: cible.uid, pid: cible.pid, ami: !membre.isConsole });
         suivi.carte = cible.carte;
-        suivi.messages = cible.messages;
+        suivi.messages = cible.messages && !suivi.ami;
         const p = this.message(suivi, 4);
         p.bitWriteBoolean(suivi.carte);
         for (const client of clients) {
@@ -44,8 +45,7 @@ class Suivi {
     concerne(suivi, client) {
         if (client.isConsole) return false;
         if (suivi.uid) return client.uid == suivi.uid;
-        // les pid ne sont uniques que dans un univers
-        if (suivi.pid) return client.pid == suivi.pid && client.server == suivi.membre.server;
+        if (suivi.pid) return client.pid == suivi.pid;
         return !!suivi.ip && client.ip == suivi.ip && this.voitIp(suivi.membre, client);
     }
     voitIp(membre, client) {
@@ -68,11 +68,11 @@ class Suivi {
         this.ecrireCible(p, client);
         p.bitWriteBoolean(true);
         p.bitWriteUnsignedInt(GlobalProperties.BIT_USER_ID, client.uid);
-        p.bitWriteUnsignedInt(32, this.voitIp(suivi.membre, client) ? client.ip : 0);
+        p.bitWriteUnsignedInt(32, !suivi.ami && this.voitIp(suivi.membre, client) ? client.ip : 0);
         p.bitWriteUnsignedInt(GlobalProperties.BIT_GRADE, client.grade);
         p.bitWriteUnsignedInt(GlobalProperties.BIT_SKIN_ID, client.mainUser.skinId);
         p.bitWriteString(client.pseudo);
-        p.bitWriteString(client.login || '');
+        p.bitWriteString(suivi.ami ? '' : client.login || '');
         for (let i = 0; i < 10; i++) p.bitWriteUnsignedInt(8, client.mainUser.skinColor[i]);
         p.bitWriteBoolean(suivi.carte);
         if (suivi.carte) p.bitWriteUnsignedInt(GlobalProperties.BIT_MAP_ID, client.mapId);
@@ -130,9 +130,9 @@ class Suivi {
             p.bitWriteString(`${auteur.pseudo} suit aussi ce joueur.`);
             suivi.membre.send(p);
         };
-        const moi = this.liste.find((suivi) => suivi.membre == membre && suivi.uid == uid);
+        const moi = this.liste.find((suivi) => suivi.membre == membre && suivi.uid == uid && !suivi.ami);
         for (const suivi of this.liste) {
-            if (suivi.uid != uid || suivi.membre == membre) continue;
+            if (suivi.uid != uid || suivi.membre == membre || suivi.ami) continue;
             if (visible(membre, suivi.membre)) texte(suivi, membre);
             if (moi && visible(suivi.membre, membre)) texte(moi, suivi.membre);
         }

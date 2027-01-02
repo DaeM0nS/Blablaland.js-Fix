@@ -42,6 +42,33 @@ Les .swf d'origine restent disponibles dans l'historique git (branche `navigateu
 Un navigateur ne peut pas ouvrir de socket TCP : le trafic du jeu passe par un WebSocket, `/socket/<port>`, sur le port du site, puis le serveur le relaie vers l'univers (12301 à 12303, voir `Server/relay.js`).  
 Pour jouer à distance, seul le port du site (80) doit donc être ouvert. Derrière un reverse proxy, pensez à autoriser les WebSocket.
 
+## Site web
+
+L'habillage du site est adapté de https://github.com/blablalandeu/site.
+
+- `Server/site.js` : la mise en page commune et toutes les pages. L'accueil est sur `/`, le jeu sur `/jeu`.
+- `Server/pages/` : les textes du règlement, de « Comment jouer » et des infos.
+- `Server/site-web/styles.css` : les couleurs et le style.
+- `Server/categories.json` : la catégorie de chaque skin de la boutique.
+- `Server/profil.js` : la personnalisation du profil (pseudo, genre, pays, avatar, signature, statut, tags), depuis « Mon compte ».
+- `Server/admin.js` : l'administration, sur `/admin`. Il faut un grade de 200 ou plus, et 800 pour les news et les connexions.
+- `Server/amis.js` : la liste d'amis et la liste noire, communes au jeu et au site.
+- `Server/jetons.js` : les jetons gagnés dans les mini-jeux (pyramide, bataille navale, manoir) et ce qu'ils achètent.
+- `Server/navale.js` et `Server/morpion.js` : la bataille navale (« Blablataille Navale ») et le TicTacToe.
+- `Server/boutique.js` et `Server/prix.json` : la boutique et ses prix (skins et packs de smileys). Les prix se changent dans `prix.json`.
+- `Server/pouvoirs.js` et `Server/pouvoirs.json` : les pouvoirs vendus sur `/boutique/objets`, seuls ou en packs, et leur décompte en jeu. Les prix se changent dans `pouvoirs.json`.
+- `Server/objets.js` : les plantes, l'alliance, la poêle à crêpes, le chaudron, les décorations des maisons et l'atelier de l'alchimiste.
+- `Server/loterie.js` : la loterie, sur `/boutique/loterie`. Les chances et la cagnotte se règlent en haut du fichier.
+- `Server/donjon.js` : le donjon. Ses salles sont dans `Server/site-web/data/fx/45/maps.xml`.
+- `Server/mysthoria.js` : la mine de Mysthoriä (pioche, diamants, cubes, machine).
+- `Server/fury.js` : le Tournament Fury, dans le troisième univers. Dégâts, munitions et bonus se règlent en haut du fichier.
+- `Server/nuit.js` : la guerre des créatures de la nuit. Elle suit la nuit du jeu : une heure toutes les 2 h 30.
+- `Server/noel.js` : les cadeaux sous les sapins, du 24 décembre au 6 janvier.
+- `Server/courrier.js` : les messages à tous les joueurs, préparés sur `/admin/courrier` et envoyés de là ou avec le bouton « Mailer » de la console.
+- `Server/artclub.js` : l'ArtClub. Les créations des joueurs sont à valider sur `/admin/artclub`.
+- `Server/console-defaut.json` : les motifs, l'Insultron et les noms de grade mis dans la console au premier démarrage. Ensuite, tout se change dans la console.
+- `Server/envois/` : les avatars et les images des news et de l'ArtClub envoyés depuis le site. À sauvegarder avec `Server/bbl.db`.
+
 ## NEWS v0.0.4.4
 	- Ajout des pouvoirs (certains bugs)
 	- Ajout des montures
@@ -122,6 +149,11 @@ Il se trouve dans le dossier Server, voici le fonctionnement:
 À noter que pour désactiver une règle, vous avez juste à remplacer "true" par "false".
 
 Si le site est derrière un reverse proxy (nginx...), ajoutez `"trustProxy": "true"` : le serveur lira l'adresse des joueurs dans `X-Forwarded-For` pour limiter les essais de connexion. Ne l'activez pas sans proxy, sinon la limite serait contournable.
+
+## Pouvoirs
+
+Au premier démarrage avec la boutique des pouvoirs, les comptes déjà inscrits gardent leurs anciens pouvoirs en illimité. Les nouveaux comptes les achètent, et chaque utilisation est décomptée.  
+Pour les donner en illimité à tout le monde, mettez `"pouvoirsIllimites": "true"` dans `config.json`.
 
 ## Client
 

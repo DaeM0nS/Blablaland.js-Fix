@@ -5,6 +5,7 @@
  * Les droits sont verifies ici et dans le jeu : la console les cache seulement.
  */
 const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const auth = require('./auth.js');
 const limiter = require('./limiter.js');
@@ -65,6 +66,25 @@ function setupConsole(app, db, conf, univers, suivi) {
     `);
     // personne n'est en jeu quand le serveur demarre
     db.prepare('UPDATE users SET online_chat = 0 WHERE online_chat != 0').run();
+
+    // Listes de depart (console-defaut.json), une seule fois : on peut ensuite tout changer ou vider dans la console
+    if (!db.prepare("SELECT 1 FROM console_reglages WHERE cle = 'LISTES_REMPLIES'").get()) db.transaction(() => {
+        const defaut = JSON.parse(fs.readFileSync(path.join(__dirname, 'console-defaut.json')));
+        const vide = (table) => !db.prepare(`SELECT 1 FROM ${table}`).get();
+        if (vide('console_motifs')) {
+            const insert = db.prepare('INSERT INTO console_motifs (motif, description, duree, lvlmp, lvlkick, lvlban) VALUES (?, ?, ?, ?, ?, ?)');
+            for (const [description, motif, duree] of defaut.motifs) insert.run(motif, description, duree, CONSOLE_GRADE, CONSOLE_GRADE, CONSOLE_GRADE);
+        }
+        if (vide('console_grades')) {
+            const insert = db.prepare('INSERT INTO console_grades (level, xp, name) VALUES (?, ?, ?)');
+            for (const grade of defaut.grades) insert.run(...grade);
+        }
+        if (!Object.keys(conf.badword).length) {
+            conf.badword = defaut.insultes;
+            fs.writeFileSync('badword.json', JSON.stringify(conf.badword, null, '\t'));
+        }
+        db.prepare("INSERT INTO console_reglages VALUES ('LISTES_REMPLIES', 1)").run();
+    })();
 
     const purge = () => db.prepare('DELETE FROM console_connexions WHERE date < ?').run(now() - LOG_DAYS * 86400);
     purge();
@@ -394,10 +414,14 @@ ${casier.map((row) => `<tr class="${html(row.type)}"><td>${new Date(row.date * 1
         return { RESULT: 1 };
     });
 
-    // Le serveur n'envoie pas de mails : la liste des envois est toujours vide
+    // Messages a tous les joueurs (courrier.js) : liste de ceux qui attendent, puis envoi
     app.get('/scripts/console/mailerAdmin.php', (req, res) => {
         const moi = getSession(req.query.session);
-        res.send(variables(moi && autorise(moi.grade, 'ADVACCESS') && req.query.action == 1 ? { RES: 1, NB: 0 } : { RES: 0 }));
+        if (!moi || !autorise(moi.grade, 'ADVACCESS')) return res.send(variables({ RES: 0 }));
+        if (req.query.action == 2) return res.send(variables({ RES: conf.courrier.envoyer(req.query.mailingid) ? 1 : 0 }));
+        const attente = conf.courrier.enAttente(), reponse = { RES: 1, NB: attente.length };
+        attente.forEach(({ id, titre }, i) => Object.assign(reponse, { ['MID_' + i]: id, ['MDESC_' + i]: titre }));
+        res.send(variables(reponse));
     });
 
     // --- Web radio ---
@@ -457,6 +481,7 @@ ${casier.map((row) => `<tr class="${html(row.type)}"><td>${new Date(row.date * 1
 
     return {
         clients,
+        univers,
         radio,
         ecrireEtat,
         arreter,

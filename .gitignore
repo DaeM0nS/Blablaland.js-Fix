@@ -1,4 +1,5 @@
 /Client
 /Server/bbl.db
 /Server/secrets.json
+/Server/envois/
 /Server/logs/

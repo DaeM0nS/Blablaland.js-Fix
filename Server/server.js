@@ -20,6 +20,23 @@ const auth = require('./auth.js');
 const limiter = require('./limiter.js');
 const setupConsole = require('./console.js');
 const bannis = require('./bannis.js');
+const setupAmis = require('./amis.js');
+const setupBoutique = require('./boutique.js');
+const setupJetons = require('./jetons.js');
+const setupPouvoirs = require('./pouvoirs.js');
+const setupObjets = require('./objets.js');
+const setupLoterie = require('./loterie.js');
+const setupNavale = require('./navale.js');
+const setupDonjon = require('./donjon.js');
+const setupMysthoria = require('./mysthoria.js');
+const setupNoel = require('./noel.js');
+const setupFury = require('./fury.js');
+const setupNuit = require('./nuit.js');
+const setupCourrier = require('./courrier.js');
+const setupMorpion = require('./morpion.js');
+const setupSite = require('./site.js');
+const { setupProfil } = require('./profil.js');
+const { setupAdmin } = require('./admin.js');
 const { setupMonstres } = require('./monstres.js');
 var request = require('request');
 const jwt = require('jsonwebtoken');
@@ -27,8 +44,6 @@ let conf = {};
 conf.data = {};
 conf.badword = JSON.parse(fs.readFileSync("badword.json"));
 conf.data.token = {};
-conf.data.navalId = 0;
-conf.data.naval = {};
 conf.data.external = {};
 const sqlite3 = require('sqlite3').verbose();
 const sqlite = require('better-sqlite3');
@@ -175,62 +190,6 @@ app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(cookieParser());
 
-// Middleware pour vérifier l'authentification à chaque requête
-const verifyToken = (req, res, next) => {
-    const token = req.cookies.user;
-    if (!token) {
-        return res.status(401).send('Token d\'authentification manquant');
-    }
-
-    jwt.verify(token, secretKey, (err, decoded) => {
-        if (err) {
-            return res.status(403).send('Token d\'authentification invalide');
-        }
-        req.user = decoded;
-        next();
-    });
-};
-
-app.get('/', (req, res) => {
-    const token = req.cookies.user;
-    var file = fs.readFileSync("site-web/index.html", 'utf8');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        if (req.query.erreur == 'connexion') form += '<span class="login_error">Identifiants incorrects</span>';
-        if (req.query.erreur == 'essais') form += '<span class="login_error">Trop d\'essais, attendez 15 min</span>';
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-        res.send(file);
-    }
-});
-
-
 app.get('/params.xml', (req, res) => {
     res.send(`<params><scriptadr value="/scripts/"/><socket port="12301" host="${servername}"/></params>`);
 });
@@ -242,6 +201,20 @@ app.post('/scripts//chat/getBBL.php', (req, res) => {
     querysync("SELECT bbl FROM users WHERE session = ?", [req.body.SESSION], (err, rows) => {
         res.send(`BBL=${rows && rows.length ? rows[0].bbl : 0}`);
     });
+});
+
+// Toutes les 5 minutes, le jeu demande si sa session est encore valable. Sinon il se ferme. 0 : touriste
+app.post(['/scripts/chat/keepalive.php', '/scripts//chat/keepalive.php'], (req, res) => {
+    const session = String(req.body.SESSION || '0');
+    const valable = session == '0' || dbbbl.prepare('SELECT 1 FROM users WHERE session = ?').get(session);
+    res.send('RESULT=' + (valable ? 1 : 0));
+});
+// Statistiques de l'ancien site : le jeu n'attend rien en retour
+app.post(['/scripts/chat/usersStats.php', '/scripts//chat/usersStats.php'], (req, res) => res.send('RESULT=1'));
+// Motif affiche au joueur dans la prison
+app.post(['/scripts/chat/getPrisonMotif.php', '/scripts//chat/getPrisonMotif.php'], (req, res) => {
+    const peine = dbbbl.prepare('SELECT prison_motif, xp_expire FROM chat JOIN users ON users.login = chat.login WHERE users.ID = ? AND chat.mapId = 10').get(Number(req.body.UID) || 0) || {};
+    res.send(`MOTIF=${encodeURIComponent(peine.prison_motif || '')}&EXPIRE=${Number(peine.xp_expire) || 0}`);
 });
 
 // on passe sur la partie du site web
@@ -273,7 +246,7 @@ function openSession(res, user) {
 app.post('/connexion', (req, res) => {
     const { con_pseudo, con_password } = req.body;
     if (typeof con_pseudo == 'string' && typeof con_password == 'string') {
-    if (!limiter.tryLogin(req.ip, con_pseudo)) return res.redirect('/?erreur=essais');
+    if (!limiter.tryLogin(req.ip, con_pseudo)) return res.redirect('/connexion?erreur=essais');
     // Vérifiez les informations d'identification dans la base de données
     querysync('SELECT * FROM users WHERE login = ?', [con_pseudo], async (err, rows) => {
         // plusieurs comptes ont pu etre crees avec le meme pseudo : on garde celui du mot de passe
@@ -285,7 +258,7 @@ app.post('/connexion', (req, res) => {
             console.error(err.message);
             res.status(500).send('Erreur serveur');
         } else if (user.length == 0) {
-            res.redirect('/?erreur=connexion');
+            res.redirect('/connexion?erreur=connexion');
         } else {
             limiter.loginSucceeded(req.ip, con_pseudo);
             // if (user.length == 0) {
@@ -350,171 +323,11 @@ app.get('/saver', (req, res) => {
     }
 });
 
-// anciennes adresses du site, ouvertes par les boutons du jeu
-// Profil public, ouvert depuis la console
-app.get('/site/membres.php', (req, res) => {
-    const user = dbbbl.prepare(`SELECT pseudo, xp, skinid, skincolors, (SELECT name FROM skins WHERE id = users.skinid) AS skin
-        FROM users WHERE ID = ?`).get(Number(req.query.p) || 0);
-    if (!user) return res.status(404).send('Ce joueur n\'existe pas.');
-    const viewer = skinViewer(user.skinid, exportColor(JSON.parse(user.skincolors)));
-    const rows = [
-        ['Pseudo', escapeHtml(user.pseudo)],
-        ['Expérience', Number(user.xp).toLocaleString('fr-FR') + ' XP'],
-        ['Skin porté', escapeHtml(user.skin || 'n°' + user.skinid)]
-    ];
-    res.send(fs.readFileSync("site-web/membre.html", 'utf8')
-        .replace("{{titre}}", () => escapeHtml(user.pseudo))
-        .replace("{{skinviewer}}", () => viewer)
-        .replace("{{profil}}", () => '<table class="account">' + rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('') + '</table>'));
-});
-
-app.get('/site/:page', (req, res) => {
-    const page = req.params.page;
-    if (page == 'inscription.php') return res.redirect('/inscription');
-    if (page == 'mon_compte.php' || page == 'blabillons.php') return res.redirect('/infocompte');
-    if (page.startsWith('shop_')) return res.redirect('/boutique');
-    if (page.startsWith('jeu_')) return res.redirect('/howplay');
-    // profils, news, invitations... : ces pages n'existent plus
-    res.redirect('/info');
-});
-
-app.get('/inscription', (req, res) => {
-    var file = fs.readFileSync("site-web/inscription.html", 'utf8');
-    file = file.replace("{{erreur}}", signupErrors[req.query.erreur] || '');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-	const token = req.cookies.user;
-
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-
-        res.send(file);
-    }
-});
-
-
-app.get('/skins', (req, res) => {
-    const token = req.cookies.user;
-    if (!token) {
-        return res.status(401).send('Non autorisé');
-    }
-
-    jwt.verify(token, secretKey, (err, user) => {
-        if (err) {
-            return res.status(403).send('Token invalide');
-        }
-
-        let search = req.query.search ? `%${req.query.search}%` : '%%';
-        let category = req.query.category ? `%${req.query.category}%` : '%%';
-        const offset = req.query.offset ? parseInt(req.query.offset) : 0;
-        const limit = req.query.limit ? parseInt(req.query.limit) : 10;
-        const sql = `SELECT skins.* FROM skins LEFT JOIN skin ON skins.id = skin.skinid AND skin.login = ? WHERE skin.id IS NULL AND skins.name LIKE ? AND skins.category LIKE ? AND skins.disponible != 0 ORDER BY skins.id DESC LIMIT ? OFFSET ?`;
-		querysync(sql, [user.login, search, category, limit, offset], (err, rows) => {
-            if (err) {
-                throw err;
-            }
-            res.send(rows);
-        });
-    });
-});
-
-app.get('/categories', (req, res) => {
-    const sql = `SELECT * FROM category`;
-    querysync(sql, [], (err, rows) => {
-        if (err) {
-            throw err;
-        }
-        res.send(rows);
-    });
-});
-
-app.get('/boutique', (req, res) => {
-    let file = fs.readFileSync("site-web/boutique.html", 'utf8');
-    let form = fs.readFileSync("site-web/form.html", 'utf8');
-
-    jwt.verify(req.cookies.user || '', secretKey, (err, user) => {
-        if (err) {
-            file = file.replace("{{form}}", form);
-            file = file.replace("{{skinviewer}}", skinViewer());
-        } else {
-            file = file.replace("{{form}}", '<h1>' + user.pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + user.bbl + ' BBL <br><img src="img/picto_xp.png"> ' + user.xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-            file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-        }
-        res.send(file);
-    });
-});
-
-app.post('/add-to-cart', (req, res) => {
-    const token = req.cookies.user;
-    if (!token) {
-        return res.status(401).send('Non autorisé');
-    }
-
-    jwt.verify(token, secretKey, (err, user) => {
-        if (err) {
-            return res.status(403).send('Token invalide');
-        }
-
-        const skinId = req.body.skinId;
-        const sql = `INSERT INTO skin (skinid, login, color, fav) SELECT ?, ?, color, 0 FROM skins WHERE id = ?`;
-        querysync(sql, [skinId, user.login, skinId], (err, result) => {
-            if (err) {
-                console.error(err.message);
-                res.status(500).send('Une erreur s\'est produite lors de l\'ajout du skin');
-            } else {
-                res.send('Skin ajouté avec succès');
-            }
-        });
-		res.send('Skin ajouté avec succès');
-    });
-});
-
-
 app.get('/disconnect', (req, res) => {
 	res.clearCookie('user');
 	res.clearCookie('blablaland.js');
     return res.redirect('/');
 });
-
-app.get('/chat/bbl_chat.php', (req, res) => {
-    return res.redirect('/');
-});
-
-const signupErrors = {
-    vide: "Veuillez remplir les champs.",
-    pseudo_court: "Ce pseudo est trop court (3 caractères minimum).",
-    pseudo_long: "Ce pseudo est trop long (10 caractères maximum).",
-    mdp_court: "Ce mot de passe est trop court (6 caractères minimum).",
-    mdp_long: "Ce mot de passe est trop long (200 caractères maximum).",
-    pris: "Ce pseudo est déjà pris par un joueur.",
-    serveur: "Erreur du serveur, réessayez plus tard."
-};
 
 // Verification du pseudo et creation dans la meme transaction : deux inscriptions simultanees ne peuvent pas prendre le meme.
 const createUser = dbbbl.transaction((pseudo, password) => {
@@ -553,94 +366,6 @@ app.post('/signup', async (req, res) => {
     return res.redirect('/');
 });
 
-app.get('/skin', (req, res) => {
-    var file = fs.readFileSync("site-web/skin.html", 'utf8');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-	const token = req.cookies.user;
-
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-
-        res.send(file);
-    }
-});
-
-app.get('/info', (req, res) => {
-    var file = fs.readFileSync("site-web/info.html", 'utf8');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-	const token = req.cookies.user;
-
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-
-        res.send(file);
-    }
-});
-
-const passwordMessages = {
-    ok: "Ton mot de passe a été changé.",
-    actuel: "Le mot de passe actuel est incorrect.",
-    different: "Les deux nouveaux mots de passe ne sont pas identiques.",
-    court: "Le nouveau mot de passe est trop court (6 caractères minimum).",
-    long: "Le nouveau mot de passe est trop long (200 caractères maximum).",
-    essais: "Trop d'essais. Réessaie dans 15 minutes.",
-    serveur: "Erreur du serveur, réessaie plus tard."
-};
-
 app.post('/motdepasse', async (req, res) => {
     const answer = (code) => res.redirect('/infocompte?mdp=' + code);
     const { actuel, nouveau, confirmation } = req.body;
@@ -667,136 +392,6 @@ app.post('/motdepasse', async (req, res) => {
         if (err instanceof jwt.JsonWebTokenError) return res.redirect('/infocompte');
         console.error(err);
         return answer('serveur');
-    }
-});
-
-const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (char) => '&#' + char.charCodeAt(0) + ';');
-
-app.get('/infocompte', (req, res) => {
-    let user;
-    try {
-        // Donnees lues en base : celles du jeton datent de la connexion
-        const { ID } = jwt.verify(req.cookies.user || '', secretKey);
-        user = dbbbl.prepare(`SELECT pseudo, bbl, xp, grade, skinid, skincolors,
-            (SELECT name FROM skins WHERE id = users.skinid) AS skin,
-            (SELECT COUNT(DISTINCT skinid) FROM skin WHERE login = users.login) AS skins
-            FROM users WHERE ID = ?`).get(ID);
-    } catch (err) {
-        if (!(err instanceof jwt.JsonWebTokenError)) throw err;
-    }
-
-    let form = fs.readFileSync("site-web/form.html", 'utf8');
-    let viewer = skinViewer();
-    let account = '<p>Connecte-toi en haut de la page pour voir les infos de ton compte, ou <a href="/inscription">crée un compte</a>.</p>';
-    let password = '';
-    if (user) {
-        const message = Object.hasOwn(passwordMessages, req.query.mdp || '') ? passwordMessages[req.query.mdp] : '';
-        password = `<form class="password-form" action="/motdepasse" method="post">
-            <h2>Changer de mot de passe</h2>
-            <label>Mot de passe actuel <input type="password" name="actuel" maxlength="200" autocomplete="current-password" required></label>
-            <label>Nouveau mot de passe <input type="password" name="nouveau" minlength="6" maxlength="200" autocomplete="new-password" required></label>
-            <label>Confirme le nouveau <input type="password" name="confirmation" minlength="6" maxlength="200" autocomplete="new-password" required></label>
-            <p><input type="submit" value="Changer"></p>
-            ${message && `<p class="${req.query.mdp == 'ok' ? 'success' : 'error'}">${message}</p>`}
-        </form>`;
-        const pseudo = escapeHtml(user.pseudo);
-        const number = (value) => Number(value).toLocaleString('fr-FR');
-        form = `<h1>${pseudo}</h1><br><img src="img/picto_bbl.png"> ${user.bbl} BBL <br><img src="img/picto_xp.png"> ${user.xp} XP<br><a href="/disconnect">Déconnexion</a>`;
-        viewer = skinViewer(user.skinid, exportColor(JSON.parse(user.skincolors)));
-        const rows = [
-            ['Pseudo', pseudo],
-            ['Blabillons', number(user.bbl) + ' BBL'],
-            ['Expérience', number(user.xp) + ' XP'],
-            ['Skin porté', escapeHtml(user.skin || 'n°' + user.skinid) + ' (<a href="/skin">changer</a>)'],
-            ['Skins possédés', number(user.skins) + ' (<a href="/boutique">boutique</a>)']
-        ];
-        if (user.grade >= 800) rows.push(['Grade', 'Administrateur']);
-        account = '<table class="account">' + rows.map(([name, value]) => `<tr><th>${name}</th><td>${value}</td></tr>`).join('') + '</table>';
-    }
-
-    const page = fs.readFileSync("site-web/infocompte.html", 'utf8')
-        .replace("{{form}}", () => form)
-        .replaceAll("{{skinviewer}}", () => viewer)
-        .replace("{{compte}}", () => account)
-        .replace("{{motdepasse}}", () => password);
-    res.send(page);
-});
-
-app.get('/howplay', (req, res) => {
-    var file = fs.readFileSync("site-web/howplay.html", 'utf8');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-	const token = req.cookies.user;
-
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-
-        res.send(file);
-    }
-});
-
-app.get('/rules', (req, res) => {
-    var file = fs.readFileSync("site-web/rules.html", 'utf8');
-    var form = fs.readFileSync("site-web/form.html", 'utf8');
-	const token = req.cookies.user;
-
-    
-    if (token) {
-        jwt.verify(token, secretKey, (err, decoded) => {
-            if (err) {
-                console.error('Erreur lors de la vérification du JWT :', err);
-                setDefaultValues();
-            } else {
-                useJWTValues(decoded);
-            }
-        });
-    } else {
-        setDefaultValues();
-    }
-
-    function setDefaultValues() {
-        file = file.replace("{{form}}", form);
-        file = file.replace("{{session}}", `0`);
-        file = file.replace("{{skinviewer}}", skinViewer());
-        res.send(file);
-    }
-
-    function useJWTValues(decoded) {
-        const pseudo = decoded.pseudo || 'Valeur par défaut pour le pseudo';
-        const bbl = decoded.bbl || 'Valeur par défaut pour le BBL';
-        const xp = decoded.xp || 'Valeur par défaut pour le XP';
-
-        file = file.replace("{{form}}", '<h1>' + pseudo + '</h1><br><img src="img/picto_bbl.png"> ' + bbl + ' BBL <br><img src="img/picto_xp.png"> ' + xp + ' XP<br><a href="/disconnect">Déconnexion</a>');
-        file = file.replace("{{session}}", decoded.session || 'Valeur par défaut pour la session');
-        file = file.replace("{{skinviewer}}", skinViewer(req.cookies.skinid, req.cookies.skincolor));
-
-        res.send(file);
     }
 });
 
@@ -886,6 +481,30 @@ conf.console = setupConsole(app, dbbbl, conf, [origine, legende, fury], ServerBB
 // mini-monstres : boutique et elevage
 conf.monstres = setupMonstres(app, dbbbl, conf.console.clients);
 
+conf.amis = setupAmis(app, { db: dbbbl, clients: conf.console.clients, suivi: ServerBBL.suivi });
+conf.boutique = setupBoutique(app, { db: dbbbl, clients: conf.console.clients, payer: conf.monstres.payer, toutIllimite: config.pouvoirsIllimites == "true", packsSmileys: ServerBBL.packsSmileys });
+conf.jetons = setupJetons(app, { db: dbbbl, payer: conf.monstres.payer, boutique: conf.boutique });
+conf.pouvoirs = setupPouvoirs({ db: dbbbl, boutique: conf.boutique, jetons: conf.jetons });
+conf.objets = setupObjets({ db: dbbbl, boutique: conf.boutique, pouvoirs: conf.pouvoirs, payer: conf.monstres.payer, aBloque: conf.amis.aBloque });
+const loterie = setupLoterie({ db: dbbbl, boutique: conf.boutique, payer: conf.monstres.payer });
+conf.navale = setupNavale({ jetons: conf.jetons, aBloque: conf.amis.aBloque });
+conf.morpion = setupMorpion({ aBloque: conf.amis.aBloque });
+conf.courrier = setupCourrier(app, { db: dbbbl, clients: conf.console.clients });
+conf.donjon = setupDonjon({ db: dbbbl, jetons: conf.jetons, boutique: conf.boutique, payer: conf.monstres.payer, aBloque: conf.amis.aBloque });
+conf.mysthoria = setupMysthoria({ db: dbbbl, jetons: conf.jetons, boutique: conf.boutique });
+conf.fury = setupFury({ db: dbbbl });
+conf.nuit = setupNuit({ db: dbbbl, clients: conf.console.clients });
+setupNoel(app, { db: dbbbl, boutique: conf.boutique, payer: conf.monstres.payer });
+
+// pages du site
+const site = setupSite(app, { db: dbbbl, secretKey, clients: conf.console.clients, amis: conf.amis, jetons: conf.jetons, boutique: conf.boutique, addCasier: conf.console.addCasier, classements: { donjon: conf.donjon, fury: conf.fury, nuit: conf.nuit } });
+conf.amis.setupSite(site);
+conf.jetons.setupSite(site);
+conf.pouvoirs.setupSite(app, site);
+loterie.setupSite(app, site);
+setupProfil(app, { db: dbbbl, site, clients: conf.console.clients, addCasier: conf.console.addCasier });
+setupAdmin(app, { db: dbbbl, site, clients: conf.console.clients, autorise: conf.console.autorise, courrier: conf.courrier });
+
 // flux de la web radio (webRadio dans config.json)
 app.get('/radio', (req, res) => config.webRadio ? res.redirect(config.webRadio) : res.status(404).send('Aucune web radio.'));
 
@@ -907,13 +526,6 @@ String.prototype.replaceAll = function (search, replacement) {
     var target = this;
     return target.replace(new RegExp(search, 'g'), replacement);
 };
-
-// apercu du skin
-function skinViewer(id, color) {
-    const skinId = parseInt(id) || 7;
-    const skinColor = /^(%[0-9a-f]{2})+$/i.test(color) ? color : '%01%01%59%2c%2c%3c%01%01%01%01';
-    return `<iframe src="/apercu.html?SHOWBIG=1&SKINID=${skinId}&SKINCOLOR=${skinColor}" height="106" width="80" id="skinviewerframe" class="skin-preview"></iframe>`;
-}
 
 function charToHex(number) {
     number++;

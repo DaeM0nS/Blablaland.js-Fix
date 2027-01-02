@@ -1,5 +1,5 @@
 /*
- * Deplacement au clavier (ZQSD) et a la souris (clic dans le decor).
+ * Deplacement au clavier (ZQSD), a la souris (clic dans le decor) ou au doigt (fleches a l'ecran).
  *
  * Le jeu ne connait que les fleches : ce script les appuie a la place du joueur.
  * Deux modes, car le champ de chat du jeu recoit toutes les lettres tapees :
@@ -22,10 +22,12 @@
     // ---- Mode chat / deplacement
 
     let chatting = false;
+    let touchArrows = false; // fleches affichees sur l'ecran du jeu
     function setChatting(value) {
         chatting = value;
         help.textContent = value
             ? 'Mode chat : Entrée pour envoyer, ou clique dans le décor pour te déplacer.'
+            : touchArrows ? 'Déplacement : flèches à l\'écran. Clique sur leur icône pour revenir au clic dans le décor.'
             : 'Déplacement : ZQSD, flèches ou clic dans le décor. Entrée pour écrire dans le chat.';
     }
     setChatting(false);
@@ -107,6 +109,13 @@
         releaseHeld();
     });
 
+    // Tant qu'un message est commence, le jeu garde gauche et droite pour le champ de chat
+    function freeArrows() {
+        const domain = window.Bbl && Bbl.mainDomain;
+        const game = domain && domain.bbl$GlobalProperties && domain.bbl$GlobalProperties.mainApplication;
+        if (game && game.userInterface) game.userInterface._interfaceMoveLiberty = true;
+    }
+
     // ---- Position du personnage, envoyee par le serveur (position.js)
 
     let state = null; // derniere position connue
@@ -179,7 +188,7 @@
         if (y > SCENE_HEIGHT) return;
         setChatting(false);
         // Un curseur en forme de main signale un bouton du jeu
-        if (cursor !== 'pointer') press = { x, y, time: performance.now() };
+        if (cursor !== 'pointer' && !touchArrows) press = { x, y, time: performance.now() };
     }, true);
 
     window.addEventListener('pointerup', (event) => {
@@ -189,8 +198,75 @@
         const [upX, upY] = toGame(event);
         if (Math.hypot(upX - x, upY - y) > 8 || performance.now() - time > 500) return; // glisser
         connect();
+        freeArrows();
         walkTo(x, y);
     }, true);
+
+    // ---- Fleches a l'ecran, pour les telephones
+
+    const pad = document.getElementById('fleches');
+    const padButton = document.getElementById('bouton-fleches');
+    const fingers = new Map(); // doigt pose -> fleche appuyee
+
+    // Une fleche reste enfoncee tant qu'un doigt au moins est dessus
+    function pressArrow(pointerId, arrow) {
+        const before = fingers.get(pointerId);
+        if (before === arrow) return;
+        fingers.delete(pointerId);
+        if (before && ![...fingers.values()].includes(before)) sendKey('keyup', before);
+        if (arrow) {
+            const already = [...fingers.values()].includes(arrow);
+            fingers.set(pointerId, arrow);
+            if (!already) sendKey('keydown', arrow);
+        }
+        for (const element of pad.querySelectorAll('[data-fleche]')) {
+            element.classList.toggle('appuyee', [...fingers.values()].includes(element.dataset.fleche));
+        }
+    }
+    function releaseFingers() {
+        for (const pointerId of [...fingers.keys()]) pressArrow(pointerId, null);
+    }
+    function arrowUnder(event) {
+        const element = document.elementFromPoint(event.clientX, event.clientY);
+        const target = element && element.closest('[data-fleche]');
+        return target ? target.dataset.fleche : null;
+    }
+    function setTouchArrows(value) {
+        touchArrows = value;
+        stopWalk();
+        releaseFingers();
+        pad.hidden = !value;
+        padButton.setAttribute('aria-pressed', value);
+        padButton.title = value ? 'Masquer les flèches' : 'Se déplacer avec des flèches à l\'écran';
+        localStorage.setItem('fleches', value ? '1' : '');
+        setChatting(chatting);
+    }
+
+    pad.addEventListener('pointerdown', (event) => {
+        const arrow = arrowUnder(event);
+        if (!arrow || event.button !== 0) return;
+        event.preventDefault();
+        if (chatting) { // referme aussi le clavier du telephone
+            if (player.contains(document.activeElement)) document.activeElement.blur();
+            setChatting(false);
+        }
+        freeArrows();
+        pad.setPointerCapture(event.pointerId); // le doigt peut glisser d'une fleche a l'autre
+        pressArrow(event.pointerId, arrow);
+    });
+    pad.addEventListener('pointermove', (event) => {
+        if (fingers.has(event.pointerId)) pressArrow(event.pointerId, arrowUnder(event) || fingers.get(event.pointerId));
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        pad.addEventListener(type, (event) => pressArrow(event.pointerId, null));
+    }
+    pad.addEventListener('contextmenu', (event) => event.preventDefault()); // appui long
+    window.addEventListener('blur', releaseFingers);
+    padButton.addEventListener('click', () => {
+        setTouchArrows(!touchArrows);
+        if (touchArrows) pad.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // petits ecrans
+        padButton.blur(); // le clavier revient au jeu
+    });
 
     // ---- Marche vers le point clique
 
@@ -294,4 +370,6 @@
             }
         }
     }
+
+    setTouchArrows(localStorage.getItem('fleches') == '1');
 })();

@@ -19,10 +19,10 @@ const DEPART_SID = 50000; // numero de l'effet, sur 16 bits
 const ACTIFS_MAX = 3;
 
 const ARTICLES = {
-    361: { nom: 'Mini-monstre', prix: 500 },
-    363: { nom: 'Compotée de vers', prix: 30 },
-    364: { nom: 'Pomme pourrie', prix: 30 },
-    365: { nom: 'Brochette de fourmis', prix: 30 }
+    361: { nom: 'Mini-monstre', prix: 666 },
+    363: { nom: 'Compotée de vers', prix: 10 },
+    364: { nom: 'Pomme pourrie', prix: 10 },
+    365: { nom: 'Brochette de fourmis', prix: 10 }
 };
 
 const estMonstre = (objectId) => objectId >= DEPART_ID;
@@ -173,10 +173,10 @@ function setupMonstres(app, db, clients) {
     const variables = (values) => Object.entries(values).map(([cle, valeur]) => cle + '=' + encodeURIComponent(valeur)).join('&');
     const getUser = (session) => typeof session == 'string' && session.length >= 32 && db.prepare('SELECT ID, bbl FROM users WHERE session = ?').get(session);
 
-    app.get('/scripts/chat/pricesInfos.php', (req, res) => {
+    app.get('/scripts/chat/pricesInfos.php', (req, res, next) => {
         const ids = Array.from({ length: Math.min(50, Number(req.query.NB) || 0) }, (_, i) => req.query['ID_' + i]);
-        // les autres boutiques du jeu ne sont pas gerees
-        if (!ids.length || !ids.every((id) => Object.hasOwn(ARTICLES, id))) return res.send('RESULT=0');
+        // les autres marchands sont dans boutique.js
+        if (!ids.length || !ids.every((id) => Object.hasOwn(ARTICLES, id))) return next();
         const reponse = { RESULT: 1, NB: ids.length };
         ids.forEach((id, i) => Object.assign(reponse, { ['ID_' + i]: id, ['COST_' + i]: ARTICLES[id].prix, ['NAME_' + i]: ARTICLES[id].nom }));
         res.send(variables(reponse));
@@ -200,7 +200,8 @@ function setupMonstres(app, db, clients) {
         payer(user.ID, -prix);
         return true;
     });
-    app.get('/scripts/chat/achatsWrapper.php', (req, res) => {
+    app.get('/scripts/chat/achatsWrapper.php', (req, res, next) => {
+        if (!Object.hasOwn(ARTICLES, req.query.oID)) return next();
         const user = getUser(req.query.session), article = Number(req.query.oID), nombre = Number(req.query.oNb);
         const permis = user && Object.hasOwn(ARTICLES, article) && Number.isInteger(nombre) && nombre >= 1 && nombre <= 1000;
         if (!permis || !acheter(user, article, nombre)) return res.send('RESULT=0');
@@ -208,6 +209,7 @@ function setupMonstres(app, db, clients) {
     });
 
     return {
+        payer,
         utiliser,
         gerer,
         chercher,
